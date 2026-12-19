@@ -1,0 +1,17 @@
+# 复制到你模组仓库的 .github/workflows/guardrails.yml
+# 每次推送和 PR 都跑一遍护栏检查和编译（不需要游戏）。
+name: guardrails
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: <owner>/sts2-mod-guardrails
+          path: .guardrails
+      - name: 静态护栏
+        run: python3 -I .guardrails/tools/guardrails.py check --config guardrails.json
+      - name: 编译（引用程序集，不需要游戏）
+        run: bash .guardrails/tools/build.sh .

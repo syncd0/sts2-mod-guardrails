@@ -1,0 +1,8 @@
+{
+  "source": ".",
+  "exclude": ["bin", "obj", ".git", "tests"],
+  "localization": null,
+  "patch_registry_files": ["SampleMod.cs", "Features.cs"],
+  "patch_registry_pattern": "HookSpec\\.(?:Of|Dynamic)<\\s*([\\w.]+)\\s*>",
+  "id_manifest": "sample/guardrails-ids.json"
+}

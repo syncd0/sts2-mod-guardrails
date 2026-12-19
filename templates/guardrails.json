@@ -1,0 +1,14 @@
+{
+  "source": ".",
+  "exclude": ["bin", "obj", ".git", "node_modules"],
+  "localization": "assets/localization",
+  "patch_interface": "IPatchMethod",
+  "patch_registry_files": ["FeatureTable*.cs"],
+  "patch_registry_pattern": "HookSpec\\.(?:Of|Dynamic)<\\s*([\\w.]+)\\s*>",
+  "patch_register_doc": "docs/patch-register.md",
+  "id_manifest": "guardrails-ids.json",
+  "rules": {
+    "legacy-harmony": "error",
+    "static-state": "warn"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "source": "src",
+  "patch_register_doc": "docs/patch-register.md",
+  "id_manifest": "ids.json"
+}

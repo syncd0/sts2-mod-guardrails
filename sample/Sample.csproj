@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    示例模组：演示 src/Guardrails 的用法，同时作为这套源码能否编译的检查。
+    编译（不需要游戏）：tools/build.sh sample
+    有游戏的机器上：dotnet build -p:Sts2DataDir=<游戏>/data_sts2_windows_x86_64 -p:RitsuLibDir=<RitsuLib 目录>
+  -->
+  <PropertyGroup>
+    <AssemblyName>GuardrailsSample</AssemblyName>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>13.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=GuardrailsSample</PathMap>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 你的模组里：把 src/Guardrails 整个复制进工程，或者像这里一样用相对路径引用。 -->
+    <Compile Include="../src/Guardrails/**/*.cs" Link="Guardrails/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="sts2" HintPath="$(Sts2DataDir)/sts2.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(Sts2DataDir)/0Harmony.dll" Private="false" />
+    <Reference Include="GodotSharp" HintPath="$(Sts2DataDir)/GodotSharp.dll" Private="false" />
+    <Reference Include="STS2-RitsuLib" HintPath="$(RitsuLibDir)/STS2-RitsuLib.dll" Private="false" />
+    <Reference Include="STS2-RitsuLib.Runtime" HintPath="$(RitsuLibDir)/STS2-RitsuLib.Runtime.dll" Private="false" />
+    <Reference Include="STS2-RitsuLib.Shared" HintPath="$(RitsuLibDir)/STS2-RitsuLib.Shared.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Sts2DataDir)/sts2.dll')" Text="找不到 sts2.dll：设置 -p:Sts2DataDir，或用 tools/build.sh 编译。" />
+    <Error Condition="!Exists('$(RitsuLibDir)/STS2-RitsuLib.dll')" Text="找不到 RitsuLib：设置 -p:RitsuLibDir，或用 tools/build.sh 编译。" />
+  </Target>
+</Project>

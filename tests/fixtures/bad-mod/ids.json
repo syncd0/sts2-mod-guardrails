@@ -1,0 +1,5 @@
+{ "models": {
+  "Demo.Relics.Lantern": { "saved": ["Charges"] },
+  "Demo.Relics.OldName": { "saved": [] },
+  "Demo.Relics.Mirror": { "saved": ["Uses", "Removed"] }
+} }
