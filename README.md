@@ -27,6 +27,36 @@
 | `System.Random` | 联机各端结果不同 | 静态检查 |
 | 没有游戏就凭猜测改代码 | 每个 agent 猜一种行为，代码里叠满互相矛盾的修复 | 实机测试交接：写清步骤和预期，等回报再改 |
 
+### 工作流
+
+```mermaid
+flowchart TD
+    A["写代码（人或 AI）"] --> B["冷检查：guardrails.py check<br/>IDE 里由 Sts2Guardrails.targets 每次编译前自动跑"]
+    B -->|有错误| A
+    B -->|通过| C["编译：build.sh / build.ps1<br/>不装游戏也能编"]
+    C -->|失败| A
+    C -->|成功| D{"本机有游戏<br/>和 STS2MCP？"}
+    D -->|有| E["sts2-verify：写测试计划、部署<br/>sts2_preflight.py 预检"]
+    E -->|预检失败| F["修环境：重新复制 DLL、重启游戏"]
+    F --> E
+    E -->|预检通过| G["sts2-tester 子代理<br/>用 STS2MCP 操作游戏、读状态"]
+    G -->|BLOCKED| H["你在游戏控制台输入命令"]
+    H --> G
+    D -->|没有| I["real-game-handoff<br/>写实机测试交接"]
+    I --> J["有游戏的测试 agent<br/>按 sts2mcp-tester 执行"]
+    G --> K["回报 + gamelog.py 截取的日志"]
+    J --> K
+    K --> L{"主会话逐条复核"}
+    L -->|确认的问题| M["按证据修复"]
+    L -->|存疑| N["补日志，下一轮再测"]
+    L -->|环境问题| F
+    L -->|全部通过| O["发布"]
+    M --> A
+    N --> A
+```
+
+两条规则贯穿整个流程：**冷检查不过不进实机**；**没有实机证据不改游戏行为相关的代码**。子代理只拿到 STS2MCP 和只读工具，改不了代码；修不修、怎么修由主会话依据回报里的证据决定。
+
 ### 内容
 
 | 路径 | 是什么 |
@@ -40,8 +70,9 @@
 | `sample/` | RitsuLib 示例模组（Core + RitsuLib），演示上面每个类怎么用，同时用来确认这些源码能编译 |
 | `sample-baselib/` | BaseLib 示例模组（Core + Harmony） |
 | `tools/gamelog.py` | 给实机测试者：按用例截取游戏日志 `godot.log`，去掉 Steam ID 和系统用户名 |
-| `skills/` | 给 Claude Code 等 agent 的 skill：`sts2-mod-guardrails`、`real-game-handoff`（写交接）、`sts2mcp-tester`（用 STS2MCP 执行交接） |
-| `templates/` | `AGENTS.md`、补丁登记表、实机测试交接、检查配置（`guardrails.json` 对应 RitsuLib，`guardrails-baselib.json` 对应 BaseLib）、CI 工作流、`Sts2Guardrails.targets`（编译时自动检查） |
+| `tools/sts2_preflight.py` | 实机测试开测前预检：部署的 DLL 是不是刚编译的那个、游戏启动后有没有被替换、STS2MCP 连不连得上、模组有没有加载 |
+| `skills/` | 给 Claude Code 等 agent 的 skill：`sts2-mod-guardrails`、`real-game-handoff`（写交接）、`sts2mcp-tester`（用 STS2MCP 执行交接）、`sts2-verify`（本机有游戏时：冷检查后派子代理实机检查） |
+| `templates/` | `AGENTS.md`、补丁登记表、实机测试交接、检查配置（`guardrails.json` 对应 RitsuLib，`guardrails-baselib.json` 对应 BaseLib）、CI 工作流、`Sts2Guardrails.targets`（编译时自动检查）、`claude-agents/sts2-tester.md`（实机测试子代理）、`sts2mcp.mcp.json`（STS2MCP 的 MCP 配置示例） |
 
 skill、模板和检查脚本的提示信息是中文写的；规则名和 C# API 用英文。
 
@@ -140,6 +171,7 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 - **分工**：[STS2MCP](https://github.com/Gennadiyev/STS2MCP) 负责读状态（遗物 id 和显示的计数、生命、金币、能力、战斗中的手牌和敌人）和操作（打牌、选路线、事件、商店、奖励，联机用 `mp_` 工具）；游戏自带控制台（`~`，需要 `full_console`）负责布置场景（`relic add`、`card`、`gold`、`fight`、`event`）；`tools/gamelog.py` 负责截日志。STS2MCP 读不到日志、存档字段和隐藏计数，这些靠模组自己打日志。
 - **交接模板** `templates/real-game-handoff.md` 的每条用例分成「准备（控制台）」「操作（STS2MCP）」「正确结果（状态字段或日志原文）」三栏，回报模板要求写明 STS2MCP 版本。
 - **版本**：STS2MCP 官方发布可能落后于游戏版本（写这段时官方发布针对 v0.107，较新版本的修复还在社区分支里）。测试者用哪个版本由测试者决定，回报里写明即可。
+- **本机有游戏的开发者**：用 `sts2-verify` skill 一条龙完成：冷检查（静态检查、编译）→ 写测试计划 → 部署后用 `tools/sts2_preflight.py` 预检 → 派 `sts2-tester` 子代理用 STS2MCP 实测 → 主会话截日志、写回报、逐条复核，整理成「确认的问题 / 存疑 / 环境问题」和下一步方向。准备：把 `templates/claude-agents/sts2-tester.md` 复制到模组仓库的 `.claude/agents/`，`skills/sts2mcp-tester` 装进 skills 目录，按 `templates/sts2mcp.mcp.json` 把 STS2MCP 接入 Claude Code。子代理只拿到 STS2MCP 和只读工具，改不了代码；需要人在游戏控制台输入命令时，它停下回报 `BLOCKED:`，主会话转给你，做完后让它接着测。
 - **日志**：Windows 上一般在 `%APPDATA%\SlayTheSpire2\logs\godot.log`。`gamelog.py mark` 记行号，`since <行号>` 截取，`errors --since <行号>` 只看错误行。脱敏只覆盖 Steam ID 和用户目录名，分享前仍要看一眼。
 
 ### 检查规则
@@ -178,7 +210,7 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 ### 开发
 
 ```bash
-python3 -I -m unittest discover -s tests       # 检查脚本和 gamelog 的自测
+python3 -I -m unittest discover -s tests       # 检查脚本、gamelog、预检的自测
 python3 -I tools/guardrails.py check --strict  # 用自己检查自己：Core + RitsuLib 适配 + sample/
 python3 -I tools/guardrails.py check --strict --config sample-baselib/guardrails.json  # Core + Harmony 适配 + sample-baselib/
 tools/build.sh sample                          # 编译 RitsuLib 示例模组
@@ -226,6 +258,36 @@ Mod code rarely rots because of one bad piece of code. It rots because a few pat
 | `System.Random` | Peers compute different results | Static check |
 | Changing code by guessing game behavior without the game | Each agent guesses differently; contradictory fixes pile up | Real-game handoff: write exact steps and expected results, wait for the report before changing code |
 
+### Workflow
+
+```mermaid
+flowchart TD
+    A["Write code (human or AI)"] --> B["Cold check: guardrails.py check<br/>runs before every build in the IDE via Sts2Guardrails.targets"]
+    B -->|errors| A
+    B -->|pass| C["Build: build.sh / build.ps1<br/>no game needed"]
+    C -->|fails| A
+    C -->|ok| D{"Game and STS2MCP<br/>on this machine?"}
+    D -->|yes| E["sts2-verify: test plan, deploy<br/>sts2_preflight.py"]
+    E -->|preflight fails| F["Fix the environment: copy the DLL again, restart the game"]
+    F --> E
+    E -->|preflight passes| G["sts2-tester subagent<br/>plays and reads state through STS2MCP"]
+    G -->|BLOCKED| H["You type the game console command"]
+    H --> G
+    D -->|no| I["real-game-handoff<br/>write a real-game test handoff"]
+    I --> J["A testing agent with the game<br/>follows sts2mcp-tester"]
+    G --> K["Report + logs cut with gamelog.py"]
+    J --> K
+    K --> L{"Main session reviews each result"}
+    L -->|confirmed issue| M["Fix, citing the evidence"]
+    L -->|unclear| N["Add logging, retest next round"]
+    L -->|environment problem| F
+    L -->|all pass| O["Release"]
+    M --> A
+    N --> A
+```
+
+Two rules run through the whole loop: **nothing goes to the real game until the cold checks pass**, and **no code that depends on game behaviour changes without real-game evidence**. The subagent only gets STS2MCP and read-only tools, so it cannot change code; whether and how to fix is decided by the main session from the evidence in the report.
+
 ### Contents
 
 | Path | What it is |
@@ -239,8 +301,9 @@ Mod code rarely rots because of one bad piece of code. It rots because a few pat
 | `sample/` | RitsuLib sample mod (Core + RitsuLib) showing how to use each class; also proves the source compiles |
 | `sample-baselib/` | BaseLib sample mod (Core + Harmony) |
 | `tools/gamelog.py` | For real-game testers: cut the game's `godot.log` per test case, with Steam IDs and OS user names removed |
-| `skills/` | Skills for Claude Code and other agents: `sts2-mod-guardrails`, `real-game-handoff` (write a handoff), `sts2mcp-tester` (run a handoff with STS2MCP) |
-| `templates/` | `AGENTS.md`, patch register, real-game handoff, checker config (`guardrails.json` for RitsuLib, `guardrails-baselib.json` for BaseLib), CI workflow, `Sts2Guardrails.targets` (check on every build) |
+| `tools/sts2_preflight.py` | Pre-test check: is the deployed DLL the one just built, was it replaced after the game started, is STS2MCP reachable, did the mod load |
+| `skills/` | Skills for Claude Code and other agents: `sts2-mod-guardrails`, `real-game-handoff` (write a handoff), `sts2mcp-tester` (run a handoff with STS2MCP), `sts2-verify` (game on this machine: cold checks, then a subagent tests in the real game) |
+| `templates/` | `AGENTS.md`, patch register, real-game handoff, checker config (`guardrails.json` for RitsuLib, `guardrails-baselib.json` for BaseLib), CI workflow, `Sts2Guardrails.targets` (check on every build), `claude-agents/sts2-tester.md` (real-game test subagent), `sts2mcp.mcp.json` (example MCP config for STS2MCP) |
 
 The skills, templates and checker messages are written in Chinese; rule names and the C# API are in English.
 
@@ -339,6 +402,7 @@ The agent writing code often has no game. The workflow here: the coding side wri
 - **Who does what**: [STS2MCP](https://github.com/Gennadiyev/STS2MCP) reads state (relic ids and displayed counters, HP, gold, powers, hand and enemies in combat) and acts (play cards, map, events, shop, rewards; `mp_` tools in multiplayer). The game's own console (`~`, needs `full_console`) sets up scenarios (`relic add`, `card`, `gold`, `fight`, `event`). `tools/gamelog.py` cuts logs. STS2MCP cannot read logs, saved fields or hidden counters; the mod has to log those itself.
 - **Handoff template**: in `templates/real-game-handoff.md` each case has "setup (console)", "steps (STS2MCP)" and "expected (state fields or log lines)" columns; the report template asks for the STS2MCP version.
 - **Versions**: official STS2MCP releases can lag behind the game (at the time of writing the release targets v0.107 and fixes for newer builds live in community branches). The tester picks the build and states it in the report.
+- **Developers with the game on their machine**: the `sts2-verify` skill runs the whole loop: cold checks (static checker, build) → test plan → deploy and run `tools/sts2_preflight.py` → a `sts2-tester` subagent tests in the game through STS2MCP → the main session cuts logs, writes the report, reviews each result and sorts them into confirmed issues / unclear / environment problems with next steps. Setup: copy `templates/claude-agents/sts2-tester.md` into your mod repository's `.claude/agents/`, install `skills/sts2mcp-tester`, and connect STS2MCP to Claude Code following `templates/sts2mcp.mcp.json`. The subagent only gets STS2MCP and read-only tools, so it cannot change code; when a step needs a person to type a game console command, it stops with `BLOCKED:`, the main session asks you, and the same subagent resumes afterwards.
 - **Logs**: on Windows usually `%APPDATA%\SlayTheSpire2\logs\godot.log`. `gamelog.py mark` records the line count, `since <line>` cuts from there, `errors --since <line>` shows only errors. Redaction covers Steam IDs and user-folder names only; review before sharing.
 
 ### Rules
@@ -377,7 +441,7 @@ Change the level of any rule under `rules` in `guardrails.json`: `error`, `warn`
 ### Development
 
 ```bash
-python3 -I -m unittest discover -s tests       # checker and gamelog self-tests
+python3 -I -m unittest discover -s tests       # checker, gamelog and preflight self-tests
 python3 -I tools/guardrails.py check --strict  # self-check: Core + RitsuLib adapter + sample/
 python3 -I tools/guardrails.py check --strict --config sample-baselib/guardrails.json  # Core + Harmony adapter + sample-baselib/
 tools/build.sh sample                          # build the RitsuLib sample mod

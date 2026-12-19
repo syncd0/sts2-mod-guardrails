@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 未发布 / Unreleased
+
+- 新增 `sts2-verify` skill：本机有游戏和 STS2MCP 的开发者，冷检查之后派 `sts2-tester` 子代理实机检查，主会话截日志、写回报、复核并整理下一步方向。
+- 新增子代理定义模板 `templates/claude-agents/sts2-tester.md`（只给 STS2MCP 和只读工具）和 STS2MCP 的 MCP 配置示例 `templates/sts2mcp.mcp.json`。
+- 新增 `tools/sts2_preflight.py`：开测前检查部署的 DLL 是否为刚编译的版本、是否在游戏启动后才被替换、STS2MCP 是否可连、模组是否加载。
+- `sts2mcp-tester` skill 增加「作为子代理运行时」一节和固定的结果格式。
+
+- New `sts2-verify` skill: for developers with the game and STS2MCP locally, runs cold checks, then a `sts2-tester` subagent tests in the real game; the main session cuts logs, writes the report, reviews it and lists next steps.
+- New subagent template `templates/claude-agents/sts2-tester.md` (STS2MCP and read-only tools only) and example MCP config `templates/sts2mcp.mcp.json`.
+- New `tools/sts2_preflight.py`: checks that the deployed DLL is the one just built and was not replaced after the game started, that STS2MCP is reachable and that the mod loaded.
+- `sts2mcp-tester` gains a "running as a subagent" section with a fixed result format.
+
 ## v0.1.0 — 2026-12-19
 
 第一个发布版本。从一个《杀戮尖塔 2》模组的长期迭代里提炼出来，目标是让用 AI 写模组的人少产出难以维护的代码。

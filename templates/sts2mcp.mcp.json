@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sts2": {
+      "command": "uv",
+      "args": ["run", "--directory", "<STS2MCP 源码目录>/mcp", "python", "server.py", "--port", "15526"]
+    }
+  }
+}
