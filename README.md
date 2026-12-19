@@ -121,6 +121,7 @@ Features.InstallAll(FeatureTable.All());   // 自动包含 RunScope 的复位补
 - `static-state` 按文件判断：清理登记写在别的文件里时会误报。建议把 `RunScope.Register` 和字段放在同一个文件。
 - `id-manifest` 记录的是「命名空间.类名」，只覆盖本工程内继承链能追到 `model_roots` 的非抽象类。用 RitsuLib 自定义了 ID 的模型，改名时请另行核对。
 - C# 类针对游戏 v0.115.0 和 RitsuLib 0.6.18 编译通过；游戏更新后补丁目标可能变化，这正是「按功能停用」要处理的情况。
+- 框架支持：完整支持 [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib)。只用 BaseLib-StS2 的模组不能直接使用 C# 类（它们调用 RitsuLib 的补丁、日志和内容注册 API），但检查脚本里与框架无关的规则仍然可用（本地化、随机数、融化遗物、async void、空 catch、静态状态、ID 清单）。BaseLib 模组通常用 `[HarmonyPatch]` 写补丁，请在配置里把 `legacy-harmony` 设为 `off`；`patch-unregistered` 默认查找 `IPatchMethod` 和 `HookSpec`，对这类模组不起作用。以上对 BaseLib 的判断基于 Harmony 模组的常见写法，尚未对照 BaseLib 源码核实。
 
 ### 开发
 
@@ -264,6 +265,7 @@ Change the level of any rule under `rules` in `guardrails.json`: `error`, `warn`
 - `static-state` works per file: if the cleanup is registered in another file, you get a false positive. Keep `RunScope.Register` in the same file as the field.
 - `id-manifest` records `Namespace.Class` for non-abstract classes whose inheritance chain inside the project reaches one of `model_roots`. If you customized a model's ID through RitsuLib, double-check renames yourself.
 - The C# classes compile against game v0.115.0 and RitsuLib 0.6.18. Game updates may move patch targets; that is exactly the case feature gating handles.
+- Framework support: [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib) is fully supported. Mods that use only BaseLib-StS2 cannot use the C# classes directly (they call RitsuLib's patching, logging and content registration APIs), but the framework-independent checker rules still apply (localization, randomness, melted relics, async void, empty catch, static state, ID manifest). BaseLib mods usually write patches with `[HarmonyPatch]`, so set `legacy-harmony` to `off` in the config; `patch-unregistered` looks for `IPatchMethod` and `HookSpec` by default and does nothing for such mods. These notes on BaseLib are based on common Harmony mod patterns and have not been verified against the BaseLib source.
 
 ### Development
 
