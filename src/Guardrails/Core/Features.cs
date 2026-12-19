@@ -79,8 +79,16 @@ internal sealed class Feature
 /// <summary>功能表的安装与查询。</summary>
 internal static class Features
 {
-	/// <summary>内置功能：局内状态复位（<see cref="RunScope"/>）。InstallAll 会自动加入。</summary>
+	/// <summary>
+	/// 内置功能：局内状态复位（<see cref="RunScope"/>）。功能表里必须有一项用这个 Id，
+	/// 用适配目录提供的 <c>GuardrailsRitsuLib.RunScopeFeature()</c> 或 <c>GuardrailsHarmony.RunScopeFeature()</c>。
+	/// </summary>
 	public const string RunScopeId = "guardrails.run-scope";
+
+	/// <summary>给适配目录用：用指定的复位补丁构造局内状态复位功能。</summary>
+	internal static Feature RunScopeFeature(HookSpec resetHook)
+		// 失败时没有任何功能可以停用来补救（状态可能跨局残留），只能在日志里报错。
+		=> new(RunScopeId, "对局状态复位", required: new[] { resetHook });
 
 	private static FeatureRegistry? _registry; // guardrails:global 启动时安装一次
 
@@ -90,7 +98,7 @@ internal static class Features
 
 	/// <summary>
 	/// 安装全部补丁并判定各功能是否可用。在模组初始化时调用一次。
-	/// 功能 Id 重复、两个不同的补丁类同名，都会直接抛异常（开发期就能发现）。
+	/// 功能 Id 重复、两个不同的补丁类同名、缺少局内状态复位功能，都会直接抛异常（开发期就能发现）。
 	/// </summary>
 	public static void InstallAll(IEnumerable<Feature> features)
 	{
@@ -99,8 +107,8 @@ internal static class Features
 		List<Feature> list = features.ToList();
 		if (list.All(f => f.Id != RunScopeId))
 		{
-			// 失败时没有任何功能可以停用来补救（状态可能跨局残留），只能在日志里报错。
-			list.Insert(0, new Feature(RunScopeId, "对局状态复位", required: new[] { HookSpec.Of<RunScopeResetPatch>() }));
+			throw new InvalidOperationException(
+				"功能表里缺少局内状态复位功能：加上 GuardrailsRitsuLib.RunScopeFeature() 或 GuardrailsHarmony.RunScopeFeature()");
 		}
 		_registry = new FeatureRegistry(list);
 

@@ -1,0 +1,11 @@
+{
+  "scheme": "baselib",
+  "models": {
+    "EMBERMOD-Ember": {
+      "saved": []
+    }
+  },
+  "saved_fields": [
+    "Player_EmberMod_Lit"
+  ]
+}

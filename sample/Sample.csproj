@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    示例模组：演示 src/Guardrails 的用法，同时作为这套源码能否编译的检查。
+    RitsuLib 示例模组：演示 src/Guardrails 的用法，同时作为这套源码能否编译的检查。
     编译（不需要游戏）：tools/build.sh sample
     有游戏的机器上：dotnet build -p:Sts2DataDir=<游戏>/data_sts2_windows_x86_64 -p:RitsuLibDir=<RitsuLib 目录>
   -->
@@ -15,8 +15,8 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <!-- 你的模组里：把 src/Guardrails 整个复制进工程，或者像这里一样用相对路径引用。 -->
-    <Compile Include="../src/Guardrails/**/*.cs" Link="Guardrails/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- RitsuLib 模组：复制 src/Guardrails 的 Core 和 RitsuLib 两个目录，或者像这里一样用相对路径引用。 -->
+    <Compile Include="../src/Guardrails/Core/*.cs;../src/Guardrails/RitsuLib/*.cs" Link="Guardrails/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="sts2" HintPath="$(Sts2DataDir)/sts2.dll" Private="false" />

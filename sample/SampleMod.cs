@@ -55,6 +55,7 @@ internal static class FeatureTable
 {
 	public static IEnumerable<Feature> All()
 	{
+		yield return GuardrailsRitsuLib.RunScopeFeature();
 		yield return new Feature(FeatureIds.Lantern, "提灯",
 			relics: new[] { typeof(Lantern) },
 			required: new[] { HookSpec.Of<LanternGoldPatch>() });

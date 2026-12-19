@@ -2,15 +2,35 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
       - name: 检查脚本自测
-        run: python3 -I -m unittest discover -s tests
+        run: python -I -m unittest discover -s tests
       - name: 用自己检查自己
-        run: python3 -I tools/guardrails.py check --strict
-      - name: 编译示例模组（引用程序集，不需要游戏）
-        run: bash tools/build.sh sample
+        run: python -I tools/guardrails.py check --strict
+      - name: 检查 BaseLib 示例（独立配置）
+        run: python -I tools/guardrails.py check --strict --config sample-baselib/guardrails.json
+      - name: 编译示例模组（Linux，引用程序集，不需要游戏）
+        if: runner.os != 'Windows'
+        run: |
+          bash tools/build.sh sample
+          bash tools/build.sh sample-baselib
+      - name: 编译示例模组（Windows，引用程序集，不需要游戏）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          tools/build.ps1 sample
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tools/build.ps1 sample-baselib
+          exit $LASTEXITCODE

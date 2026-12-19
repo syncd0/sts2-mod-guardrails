@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BaseLib 示例模组：演示 src/Guardrails 在 BaseLib 模组里的用法，同时作为能否编译的检查。
+    编译（不需要游戏）：tools/build.sh sample-baselib
+    有游戏的机器上：dotnet build -p:Sts2DataDir=<游戏>/data_sts2_windows_x86_64 -p:BaseLibDir=<BaseLib.dll 所在目录>
+    你自己的模组一般用 <PackageReference Include="Alchyr.Sts2.BaseLib" Version="..." />，效果相同。
+  -->
+  <PropertyGroup>
+    <AssemblyName>GuardrailsBaseLibSample</AssemblyName>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>13.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=GuardrailsBaseLibSample</PathMap>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- BaseLib / Harmony 模组：复制 src/Guardrails 的 Core 和 Harmony 两个目录。 -->
+    <Compile Include="../src/Guardrails/Core/*.cs;../src/Guardrails/Harmony/*.cs" Link="Guardrails/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="sts2" HintPath="$(Sts2DataDir)/sts2.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(Sts2DataDir)/0Harmony.dll" Private="false" />
+    <Reference Include="GodotSharp" HintPath="$(Sts2DataDir)/GodotSharp.dll" Private="false" />
+    <Reference Include="BaseLib" HintPath="$(BaseLibDir)/BaseLib.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Sts2DataDir)/sts2.dll')" Text="找不到 sts2.dll：设置 -p:Sts2DataDir，或用 tools/build.sh 编译。" />
+    <Error Condition="!Exists('$(BaseLibDir)/BaseLib.dll')" Text="找不到 BaseLib.dll：设置 -p:BaseLibDir，或用 tools/build.sh 编译。" />
+  </Target>
+</Project>

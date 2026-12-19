@@ -1,0 +1,5 @@
+{ "scheme": "baselib", "models": {
+  "EMBER-Coal": { "saved": [] },
+  "OLD_SPARK": { "saved": [] },
+  "EMBER-Ember": { "saved": [] }
+}, "saved_fields": ["Player_Ember_Heat", "Player_Ember_Gone"] }

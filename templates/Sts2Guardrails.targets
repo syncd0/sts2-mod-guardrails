@@ -1,0 +1,52 @@
+<Project>
+  <!--
+    给模组工程用的 MSBuild 片段：Windows 上用 Visual Studio / Rider 编译时，自动跑护栏检查，
+    结果进 IDE 的错误列表，双击能跳到出问题的行。macOS / Linux 的 dotnet build 同样适用。
+
+    用法（二选一）：
+    1. 在模组的 .csproj 末尾加一行：
+         <Import Project="path/to/sts2-mod-guardrails/templates/Sts2Guardrails.targets" />
+    2. 或复制到模组根目录改名为 Directory.Build.targets（同目录下所有工程自动生效），
+       此时把 GuardrailsDir 改成 sts2-mod-guardrails 的实际位置。
+
+    可在 .csproj、Directory.Build.props 或命令行（-p:名字=值）里覆盖的属性：
+      GuardrailsDir     sts2-mod-guardrails 所在目录。默认按本文件位置推断（templates 的上一级）
+      GuardrailsConfig  检查配置。默认工程目录下的 guardrails.json；不存在就跳过检查
+      GuardrailsPython  Python 命令。Windows 默认 py -3（Python 官方安装器自带），其他系统默认 python3
+      GuardrailsStrict  true 时警告也算失败。默认 false
+      RunGuardrails     false 时不跑检查（例如 CI 里单独跑过了）。默认 true
+
+    游戏路径的几种写法都认（只在 Sts2DataDir 没设时才推断）：
+      Sts2DataDir         游戏托管程序集目录（sts2.dll 所在）。本仓库的 build.sh / build.ps1 用这个
+      Sts2Path / Sts2Dir  游戏安装目录。Alchyr 的 BaseLib 模板用 Sts2Path，社区教程用 Sts2Dir
+      STS2_GAME_DATA_DIR  环境变量，等同 Sts2DataDir
+  -->
+  <PropertyGroup>
+    <Sts2Dir Condition="'$(Sts2Dir)' == '' and '$(Sts2Path)' != ''">$(Sts2Path)</Sts2Dir>
+    <Sts2DataDir Condition="'$(Sts2DataDir)' == '' and '$(STS2_GAME_DATA_DIR)' != ''">$(STS2_GAME_DATA_DIR)</Sts2DataDir>
+    <Sts2DataDir Condition="'$(Sts2DataDir)' == '' and '$(Sts2Dir)' != '' and $([MSBuild]::IsOSPlatform('Windows'))">$(Sts2Dir)/data_sts2_windows_x86_64</Sts2DataDir>
+    <Sts2DataDir Condition="'$(Sts2DataDir)' == '' and '$(Sts2Dir)' != '' and $([MSBuild]::IsOSPlatform('Linux'))">$(Sts2Dir)/data_sts2_linuxbsd_x86_64</Sts2DataDir>
+    <Sts2DataDir Condition="'$(Sts2DataDir)' == '' and '$(Sts2Dir)' != '' and $([MSBuild]::IsOSPlatform('OSX'))">$(Sts2Dir)/SlayTheSpire2.app/Contents/Resources/data_sts2_macos_x86_64</Sts2DataDir>
+
+    <GuardrailsDir Condition="'$(GuardrailsDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</GuardrailsDir>
+    <GuardrailsConfig Condition="'$(GuardrailsConfig)' == ''">$(MSBuildProjectDirectory)/guardrails.json</GuardrailsConfig>
+    <GuardrailsPython Condition="'$(GuardrailsPython)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">py -3</GuardrailsPython>
+    <GuardrailsPython Condition="'$(GuardrailsPython)' == ''">python3</GuardrailsPython>
+    <GuardrailsStrict Condition="'$(GuardrailsStrict)' == ''">false</GuardrailsStrict>
+    <RunGuardrails Condition="'$(RunGuardrails)' == ''">true</RunGuardrails>
+    <_GuardrailsStrictArg Condition="'$(GuardrailsStrict)' == 'true'">--strict</_GuardrailsStrictArg>
+  </PropertyGroup>
+
+  <!--
+    在编译之前跑：静态检查不需要编译产物，而且失败时不会走到把模组复制进 mods 文件夹的那一步
+    （BaseLib 模板等在 AfterBuild 复制）。
+  -->
+  <Target Name="Sts2Guardrails" BeforeTargets="CoreCompile"
+          Condition="'$(RunGuardrails)' == 'true' and Exists('$(GuardrailsConfig)')">
+    <Error Condition="!Exists('$(GuardrailsDir)/tools/guardrails.py')"
+           Text="找不到 $(GuardrailsDir)/tools/guardrails.py：设置 GuardrailsDir 为 sts2-mod-guardrails 所在目录，或设 RunGuardrails=false。" />
+    <Exec Command="$(GuardrailsPython) -I &quot;$(GuardrailsDir)/tools/guardrails.py&quot; check --format msbuild $(_GuardrailsStrictArg) --config &quot;$(GuardrailsConfig)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          EnvironmentVariables="PYTHONIOENCODING=utf-8" />
+  </Target>
+</Project>

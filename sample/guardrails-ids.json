@@ -1,4 +1,5 @@
 {
+  "scheme": "full-name",
   "models": {
     "GuardrailsSample.Lantern": {
       "saved": [

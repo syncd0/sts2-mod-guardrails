@@ -1,0 +1,12 @@
+{
+  "framework": "baselib",
+  "source": ".",
+  "exclude": ["bin", "obj", ".git", "node_modules"],
+  "localization": "assets/localization",
+  "patch_registry_files": ["FeatureTable*.cs"],
+  "patch_register_doc": "docs/patch-register.md",
+  "id_manifest": "guardrails-ids.json",
+  "rules": {
+    "static-state": "warn"
+  }
+}
