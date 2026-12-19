@@ -135,6 +135,7 @@ tools/build.sh sample                          # 编译示例模组
 - [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib)（MIT）：本仓库的 C# 类建立在它的补丁、内容注册和日志 API 上。
 - `lamali.StS2.RefLib`：让没有游戏的机器也能编译模组的引用程序集包。
 - [sts2-sim](https://github.com/iRyougi/sts2-sim)：社区移植的单人模拟器，查原版逻辑时的旁证。
+- 本仓库的代码、检查规则和文档是在 Claude（Anthropic 的 AI 助手）协助下编写的。
 
 ### 许可证
 
@@ -277,6 +278,7 @@ tools/build.sh sample                          # build the sample mod
 - [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib) (MIT): the C# classes here build on its patching, content registration and logging APIs.
 - `lamali.StS2.RefLib`: the reference assembly package that lets machines without the game build mods.
 - [sts2-sim](https://github.com/iRyougi/sts2-sim): a community single-player port, useful as secondary evidence of vanilla logic.
+- The code, checker rules and docs in this repository were written with the help of Claude, an AI assistant by Anthropic.
 
 ### License
 
