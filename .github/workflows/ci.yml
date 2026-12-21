@@ -24,6 +24,8 @@ jobs:
         run: python -I -m unittest discover -s tests -p test_env.py
       - name: C# 行为自测（替身接口，不需要游戏）
         run: dotnet run -c Release --project tests/csharp
+      - name: 用 Python 验证 C# 运行时观测事件
+        run: python -I tests/runtime_contract.py
       - name: 用自己检查自己
         run: python -I tools/guardrails.py check --strict
       - name: 检查 BaseLib 示例（独立配置）
@@ -46,4 +48,22 @@ jobs:
         shell: powershell
         run: |
           tools/build.ps1 sample
+          exit $LASTEXITCODE
+      - name: Agent API 查询（游戏、BaseLib、RitsuLib）
+        shell: pwsh
+        run: |
+          . ./tools/env.ps1
+          Push-Location tools/api
+          dotnet build -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          python -I tests/api_queries.py
+          exit $LASTEXITCODE
+      - name: MCP stdio 客户端联调
+        shell: pwsh
+        run: |
+          . ./tools/env.ps1
+          python -m pip install -r tools/mcp/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I tests/mcp_contract.py
           exit $LASTEXITCODE

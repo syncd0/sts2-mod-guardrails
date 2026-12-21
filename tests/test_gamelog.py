@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import subprocess
 import sys
@@ -183,6 +184,113 @@ class Marks(LogCase):
             finally:
                 tracemalloc.stop()
         self.assertLess(peak, 1 << 20)
+
+
+class Diagnosis(LogCase):
+    def diagnosis(self, *args, log=None, code=0):
+        p = self.cli('diagnose', *args, log=log, code=code)
+        self.assertEqual(p.stderr, '')
+        data = json.loads(p.stdout)
+        self.assertEqual(data['schema'], 1)
+        self.assertEqual(data['status'], {0: 'ok', 1: 'findings', 2: 'invalid_input'}[code])
+        return data['result']
+
+    def test_mark_range_groups_nested_exceptions_and_redacts_all_evidence(self):
+        start = self.mark()
+        trace = (
+            '[{}] [ERROR] [SampleMod] System.Reflection.TargetInvocationException: Patch failed\r\n'
+            ' ---> System.MissingMethodException: Method not found for 76561198012345678\r\n'
+            '   at SampleMod.Patches.Install() in C:\\Users\\Jane Doe\\repo\\Patch.cs:line 42\r\n'
+            '   --- End of inner exception stack trace ---\r\n'
+            '   at HarmonyLib.PatchProcessor.Patch()\r\n'
+        )
+        self.append(trace.format('12:00:01') + 'unrelated gameplay\n' + trace.format('12:02:02'))
+        end = self.mark()
+        self.append('FATAL: late error outside the range\n')
+        result = self.diagnosis('--since', start, '--until', end, '--json', code=1)
+
+        self.assertEqual((result['lines_scanned'], result['occurrences']), (11, 2))
+        group, = result['groups']
+        self.assertEqual(group['channel'], 'SampleMod')
+        self.assertEqual(group['exception_types'], ['System.Reflection.TargetInvocationException',
+                                                     'System.MissingMethodException'])
+        self.assertEqual((group['count'], group['first_log_line'], group['last_log_line']), (2, 7, 13))
+        self.assertEqual(group['source'], {'file': 'C:\\Users\\<user>\\repo\\Patch.cs', 'line': 42,
+                                          'symbol': 'SampleMod.Patches.Install()', 'log_line': 9})
+        self.assertEqual([row['log_line'] for row in group['evidence']], [7, 8, 9, 10, 11])
+        self.assertEqual([(hint['id'], hint['confidence']) for hint in group['hints']], [('api_mismatch', 'possible')])
+        self.assertNotIn('Jane Doe', str(result))
+        self.assertNotIn('76561198012345678', str(result))
+        self.assertIn('<steamid>', str(result))
+
+    def test_same_exception_at_different_sites_does_not_merge(self):
+        self.log.write_text(
+            'System.NullReferenceException: Object reference not set\n'
+            '   at Mod.Foo()\n'
+            'System.NullReferenceException: Object reference not set\n'
+            '   at Mod.Bar()\n'
+            'System.NullReferenceException: Object reference not set\n'
+            '   at Mod.Foo()\n',
+            encoding='utf-8',
+        )
+        first, second = self.diagnosis(code=1)['groups']
+        self.assertEqual((first['frame'], first['count']), ('Mod.Foo()', 2))
+        self.assertEqual((second['frame'], second['count']), ('Mod.Bar()', 1))
+        self.assertIsNone(first['source'])
+        self.assertEqual(first['hints'][0]['id'], 'null_reference')
+
+    def test_plain_godot_and_guardrails_findings_and_unknown_hint(self):
+        self.log.write_text(
+            'INFO: Warning: Exception settings loaded\n'
+            'SCRIPT ERROR: Invalid get index\n'
+            '   at: _ready (res://mod/example.gd:22)\n'
+            '[警告] 地图资源缺失\n'
+            'ERROR: 以下 1 个功能因补丁安装失败被停用\n'
+            '  - 测试（缺少补丁：MissingPatch）\n'
+            'Failed to load mod Sample\n',
+            encoding='utf-8',
+        )
+        godot, warning, feature, dependency = self.diagnosis('--since', '1', '--until', '7', code=1)['groups']
+        self.assertEqual(godot['source'], {'file': 'res://mod/example.gd', 'line': 22,
+                                          'symbol': '_ready', 'log_line': 3})
+        self.assertEqual(warning['severity'], 'warning')
+        self.assertEqual(warning['hints'][0]['confidence'], 'unknown')
+        self.assertEqual(feature['hints'][0]['id'], 'feature_disabled')
+        self.assertIn('MissingPatch', feature['evidence'][1]['text'])
+        self.assertEqual(dependency['hints'][0]['id'], 'dependency_load')
+
+    def test_wrapped_exception_and_bounded_evidence(self):
+        self.log.write_text(
+            'Unhandled exception.\n'
+            'System.FormatException: ' + 'x' * 600 + '\n'
+            + '   at Mod.Call()\n' * 20
+            + '   at Mod.Caller() in /home/alice/C.cs:line 30\n',
+            encoding='utf-8',
+        )
+        group, = self.diagnosis(code=1)['groups']
+        self.assertEqual(group['exception_types'], ['System.FormatException'])
+        self.assertTrue(group['evidence_truncated'])
+        self.assertEqual(len(group['evidence']), 16)
+        self.assertEqual(len(group['evidence'][1]['text']), 500)
+        self.assertEqual(group['source'], {'file': '/home/<user>/C.cs', 'line': 30,
+                                          'symbol': 'Mod.Caller()', 'log_line': 23})
+
+    def test_no_findings_and_input_errors_have_json_envelopes(self):
+        result = self.diagnosis('--since', '5')
+        self.assertEqual((result['lines_scanned'], result['occurrences'], result['groups']), (1, 0, []))
+        for args in (('--since', 'garbage'), ('--since', '98'), ('--until',), ('--unknown',),
+                     ('--since', '4', '--until', '3')):
+            with self.subTest(args=args):
+                self.assertTrue(self.diagnosis(*args, code=2)['message'])
+        result = self.diagnosis(log='/Users/Alice/nope/godot.log', code=2)
+        self.assertNotIn('Alice', result['message'])
+        self.assertIn(str(Path('/Users/<user>/nope/godot.log')), result['message'])
+
+    def test_rotated_log_is_not_treated_as_the_marked_case(self):
+        start = self.mark()
+        self.log.write_text('ERROR: separate log\n', encoding='utf-8')
+        self.assertIn('--since', self.diagnosis('--since', start, code=2)['message'])
+        self.assertIn('--until', self.diagnosis('--until', start, code=2)['message'])
 
 
 class Failures(LogCase):

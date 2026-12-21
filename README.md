@@ -13,6 +13,12 @@
 这些东西都是从一个真实模组的重写中整理出来的：57 件遗物、联机交易、旧存档兼容，经历了十几个版本。
 在那个模组上，检查脚本识别出 141 个模型类、66 个补丁类，结果为 0 个错误、76 个警告（警告都是已知的待办）。
 
+[接入 Codex 和 Claude Code](tools/mcp/README.md) · 本地 MCP 服务，默认只读。
+
+[Agent 迭代指南](tools/agent.md) · 项目上下文、JSON 诊断、影响分析、隔离部署与回滚、运行时观测和日志诊断。
+
+[Agent 查询游戏和框架 API](tools/api/README.md) · 写代码前用 Roslyn 查询本地 DLL 中的类型、重载、泛型约束和可重写钩子，结果为 JSON。
+
 ### 为什么需要
 
 模组代码变成屎山，通常不是因为哪一处写得烂，而是几种模式反复出现：
@@ -98,6 +104,14 @@ python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py snapshot
 
 新清单会丢掉旧清单里的内容时，`snapshot` 拒绝写入并列出丢了什么；确认这些从未发布过，再加 `--allow-removals`。
 
+如果需要兼容多个已发布版本，把各版的 ID 清单另存为只读副本。每个 `--against` 都会在当前清单之外再检查一个版本，适合发布前或在 CI 中使用。相对路径从运行命令的目录算起。
+
+```bash
+python3 -I tools/guardrails.py check --strict --against releases/v1.json --against releases/v2.json
+```
+
+检查只读源码和清单，不需要检出旧代码。结果会标明是哪一版缺了什么。Windows 用 `py -3` 替换 `python3`。显式指定的清单缺失、清单格式损坏、配置或清单包含重复键时返回 2。即使加 `--allow-removals`，也不能覆盖格式损坏的清单。
+
 配置里的 `"framework"` 取 `"ritsulib"`（默认）、`"baselib"` 或 `"harmony"`，决定补丁类、登记写法和 ID 清单的识别方式。
 
 单点放行：在代码行上（或上一行）写 `// guardrails:allow <规则名> <理由>`。全局缓存之类确实要跨局保留的静态字段，写 `// guardrails:global <理由>`。
@@ -161,7 +175,17 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 #### 6. Windows 开发者
 
 - **检查脚本**：Windows 上一般没有 `python3` 命令，用 `py -3 -I tools\guardrails.py check`（Python 官方安装器自带 `py`）或 `python -I ...`。输出被重定向到文件时统一用 UTF-8，不会因为系统代码页乱码。
-- **编译**：`tools\build.ps1 <工程目录>`，Windows PowerShell 5.1 和 PowerShell 7 都能用，环境变量和 `build.sh` 相同；工具链默认放在 `%LOCALAPPDATA%\sts2-mod-tools`。PATH 里已有 .NET 9 SDK（装了 Visual Studio 或 Rider 通常就有）时直接用它，否则自动下载。装了游戏的话加 `-Sts2Dir "C:\...\Slay the Spire 2"`（或设环境变量 `STS2_GAME_DIR`），改用游戏自带的程序集，版本和玩家运行的完全一致。额外的 dotnet 参数要加引号，例如 `'-p:Foo=1'`，否则 PowerShell 会把它当成自己的参数。
+- **编译**　Windows PowerShell 5.1 和 PowerShell 7 均可运行。默认复用 PATH 中的 .NET 9 SDK，缺少时下载到 `%LOCALAPPDATA%\sts2-mod-tools`。工程目录包含多个项目时，请指定一个 `.csproj`。额外的 dotnet 参数请加引号，例如 `'-p:Foo=1'`。
+
+```powershell
+.\tools\build.ps1 .\sample -Framework RitsuLib
+.\tools\build.ps1 .\sample-baselib -Framework BaseLib
+.\tools\build.ps1 .\sample\Sample.csproj -Framework RitsuLib -Sts2Dir 'D:\SteamLibrary\steamapps\common\Slay the Spire 2'
+```
+
+- **只检查依赖**　运行 `.\tools\build.ps1 .\sample -Framework RitsuLib -CheckOnly`。可以同时传 `-Sts2Dir`。命令检查工程路径、.NET 9 SDK、游戏或 RefLib 的三个 DLL 及所选框架的配套 DLL，列出缺失或为空的文件。它不会下载、修复缓存或运行 MSBuild。返回 0 表示这些检查通过，2 表示路径或工程选择无效，3 表示缺少依赖。它不检查程序集版本兼容性或工程自身的 NuGet 依赖。
+- **选择依赖**　不传 `-Framework` 时默认 `All`，沿用原有行为。单框架项目可以指定 `RitsuLib` 或 `BaseLib`，纯 Harmony 项目选 `Harmony`，跳过这两套框架包。直接运行 `. .\tools\env.ps1` 时可用 `-ModFramework` 做同样选择。
+- **本机游戏**　依次采用显式 `-Sts2Dir`、`STS2_GAME_DIR`（游戏根目录）或 `STS2_GAME_DATA_DIR`（直接包含 `sts2.dll` 的目录）。支持相对路径、中文和空格。找到本地程序集时跳过 RefLib 下载。显式路径无效时返回 2，环境变量路径无效时警告并回退到引用包。依赖准备失败返回 3。工程自身的 NuGet 还原仍可能需要网络。
 - **在 Visual Studio / Rider 里编译时自动检查**：在模组 `.csproj` 末尾加 `<Import Project="path\to\sts2-mod-guardrails\templates\Sts2Guardrails.targets" />`。每次编译前跑一遍检查，结果进错误列表，双击跳到对应行；有错误时编译停在复制进 mods 文件夹之前。用 `-p:RunGuardrails=false` 关掉，`-p:GuardrailsStrict=true` 让警告也算失败。命令行也可以直接用 `guardrails.py check --format msbuild` 得到同样的格式。
 - **游戏路径**：这个 targets 文件也认常见模板的写法：Alchyr 的 BaseLib 模板用的 `Sts2Path`、社区教程用的 `Sts2Dir`、环境变量 `STS2_GAME_DATA_DIR`，都会换算成 `Sts2DataDir`（按系统选 `data_sts2_windows_x86_64` 等子目录）。已经设了 `Sts2DataDir` 的不会被改动。
 - **换行符**：`.gitattributes` 把源码统一成 LF；检查脚本对 CRLF 文件给出的结果与 LF 完全相同（有测试覆盖）。
@@ -240,6 +264,12 @@ MIT，见 `LICENSE`。
 <a id="english"></a>
 
 ## English
+
+[Connect Codex and Claude Code](tools/mcp/README.md) through the optional local stdio server.
+
+[Agent iteration guide](tools/agent.md) covers project context, diagnostics, symbol impact, isolated deployment, rollback and runtime observations.
+
+[Agent API queries](tools/api/README.md) use Roslyn to inspect local game and framework assemblies and return JSON signatures and override candidates.
 
 Engineering guardrails for Slay the Spire 2 mods: a static checker, reusable C# classes, two skills for AI agents, and a set of templates.
 It supports [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib), and also [BaseLib-StS2](https://github.com/Alchyr/BaseLib-StS2) and mods that use plain Harmony.
@@ -333,6 +363,14 @@ Commit the generated `guardrails-ids.json`. From then on, `check` reports an err
 
 If the new manifest would lose anything the old one has, `snapshot` refuses to write and lists what is missing. Add `--allow-removals` only when those were never released.
 
+To support several releases, keep a copy of each published ID manifest. Each `--against` adds one file to the normal checks without replacing the current manifest. Paths are relative to the working directory.
+
+```bash
+python3 -I tools/guardrails.py check --strict --against releases/v1.json --against releases/v2.json
+```
+
+This reads the current source and the manifests without checking out old code or writing files. Each loss identifies the affected release. On Windows use `py -3` in place of `python3`. A missing explicit manifest, malformed manifest or duplicate config or manifest key returns 2. Even `snapshot --allow-removals` refuses to overwrite a malformed manifest.
+
 The config key `"framework"` is `"ritsulib"` (default), `"baselib"` or `"harmony"`; it decides how patch classes, registrations and the ID manifest are recognized.
 
 To allow a single occurrence, put `// guardrails:allow <rule> <reason>` on the line (or the line above). For static fields that really must survive across runs, such as global caches, write `// guardrails:global <reason>`.
@@ -396,7 +434,17 @@ Copy `templates/guardrails-ci.yml` into your mod repository's `.github/workflows
 #### 6. Windows developers
 
 - **Checker**: Windows usually has no `python3` command; use `py -3 -I tools\guardrails.py check` (the official Python installer ships `py`) or `python -I ...`. Output redirected to a file is always UTF-8, so it does not garble under the system code page.
-- **Build**: `tools\build.ps1 <project dir>` works on Windows PowerShell 5.1 and PowerShell 7, with the same environment variables as `build.sh`; tools go to `%LOCALAPPDATA%\sts2-mod-tools` by default. If a .NET 9 SDK is already on PATH (Visual Studio or Rider usually installs one), it is used; otherwise one is downloaded. With the game installed, add `-Sts2Dir "C:\...\Slay the Spire 2"` (or set `STS2_GAME_DIR`) to compile against the game's own assemblies, which match exactly what players run. Quote extra dotnet arguments, e.g. `'-p:Foo=1'`, or PowerShell treats them as its own parameters.
+- **Build** with Windows PowerShell 5.1 or PowerShell 7. The script reuses a .NET 9 SDK on PATH or installs one under `%LOCALAPPDATA%\sts2-mod-tools`. Pass a specific `.csproj` when a directory has multiple projects. Quote additional dotnet arguments such as `'-p:Foo=1'`.
+
+```powershell
+.\tools\build.ps1 .\sample -Framework RitsuLib
+.\tools\build.ps1 .\sample-baselib -Framework BaseLib
+.\tools\build.ps1 .\sample\Sample.csproj -Framework RitsuLib -Sts2Dir 'D:\SteamLibrary\steamapps\common\Slay the Spire 2'
+```
+
+- **Check dependencies** with `.\tools\build.ps1 .\sample -Framework RitsuLib -CheckOnly`, optionally adding `-Sts2Dir`. This checks the project path, .NET 9 SDK, the three game or RefLib DLLs and the selected framework's companion DLLs. It lists missing or empty files without downloading, repairing caches or running MSBuild. Exit codes are 0 for success, 2 for invalid paths or project selection and 3 for missing dependencies. This does not verify assembly compatibility or the project's own NuGet dependencies.
+- **Dependencies** default to `-Framework All` for compatibility. Choose `RitsuLib` or `BaseLib` to fetch only one framework, or `Harmony` to skip both. When dot-sourcing `. .\tools\env.ps1`, use `-ModFramework` for the same selection.
+- **Local game** paths are checked in priority order, starting with `-Sts2Dir`, then `STS2_GAME_DIR` (game root), then `STS2_GAME_DATA_DIR` (directory containing `sts2.dll`). Relative paths, spaces and Unicode are supported. Local assemblies skip the RefLib download. An invalid explicit path exits with code 2. Invalid environment paths warn and fall back to RefLib. Dependency setup failures exit with code 3. The project's own NuGet restore may still need network access.
 - **Check on every build in Visual Studio / Rider**: add `<Import Project="path\to\sts2-mod-guardrails\templates\Sts2Guardrails.targets" />` at the end of your mod's `.csproj`. The checker runs before each compile, findings appear in the error list and double-clicking jumps to the line; on errors the build stops before the mod is copied into the mods folder. Turn it off with `-p:RunGuardrails=false`; make warnings fail with `-p:GuardrailsStrict=true`. On the command line, `guardrails.py check --format msbuild` produces the same format.
 - **Game path**: the targets file also understands the common template conventions: `Sts2Path` (Alchyr's BaseLib template), `Sts2Dir` (community tutorial) and the `STS2_GAME_DATA_DIR` environment variable are all mapped to `Sts2DataDir` (picking `data_sts2_windows_x86_64` or the matching folder per OS). An existing `Sts2DataDir` is left alone.
 - **Line endings**: `.gitattributes` normalizes sources to LF; the checker gives identical results for CRLF files (covered by a test).

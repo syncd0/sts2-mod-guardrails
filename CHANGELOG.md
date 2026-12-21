@@ -29,6 +29,11 @@ This version separates "found nothing wrong" from "could not check": the checker
 - 能查到插值字符串里的 `System.Random`、`Random r = new()`，以及带 `[HarmonyPostfix]` 等特性、名字任意的 `async void`。
 - 新规则 `source-parse`（共 18 条）：文件括号不配对、扫描结果不可信时报错。
 - 按文档接入的模组不再误报：识别功能表里的 `RunScopeFeature()` 调用，自动跳过模组目录里的护栏仓库本身。
+- `check --against FILE` 可重复指定多个已发布版本的 ID 清单。配置和清单拒绝重复键，损坏的清单无法被快照覆盖。
+
+**编译脚本**
+- PowerShell 支持 `-CheckOnly`，不下载、不编译就能列出缺少的依赖。Bash 和 PowerShell 都会检查配套 DLL，正常构建时重新获取不完整的依赖包。
+- Windows 构建支持用 `-Framework` 只下载需要的框架。使用本机游戏时跳过 RefLib，相对路径按调用位置解析。显式游戏路径错误、工程目录含多个项目时返回 2 并提示修正。
 
 **其他**
 - 两个示例：去掉加锁前的 `Reset`（那样重叠触发一个也拦不住），await 之后先确认对局没换再写状态。
@@ -67,6 +72,11 @@ This version separates "found nothing wrong" from "could not check": the checker
 - Finds `System.Random` inside interpolated strings, `Random r = new()`, and `async void` patch methods of any name marked with `[HarmonyPostfix]` and the like.
 - New rule `source-parse` (18 in total): reports files with unbalanced brackets, whose scan cannot be trusted.
 - No more false errors for mods set up as documented: it recognizes `RunScopeFeature()` calls and skips its own repository inside the mod folder.
+- Repeat `check --against FILE` to verify multiple release manifests. Duplicate keys in configs and manifests are rejected, and snapshots cannot replace malformed manifests.
+
+**Build scripts**
+- PowerShell builds support `-CheckOnly` to list missing dependencies without downloading or compiling. Both shell scripts check companion DLLs and fetch incomplete packages again during normal builds.
+- Windows builds can fetch only the selected framework with `-Framework` and skip RefLib when using a local game. Relative paths resolve from the caller's location. Invalid explicit game paths and ambiguous project directories exit with code 2.
 
 **Other**
 - Both samples: no `Reset` right before taking the latch (that let every overlapping trigger through), and the run is checked again after `await` before writing state.

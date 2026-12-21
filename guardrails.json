@@ -1,7 +1,7 @@
 {
   "framework": "ritsulib",
   "source": ".",
-  "exclude": ["bin", "obj", ".git", "tests", "sample-baselib", "Harmony"],
+  "exclude": ["bin", "obj", ".git", "tests", "tools", "sample-baselib", "Harmony"],
   "localization": null,
   "patch_registry_files": ["SampleMod.cs", "RitsuLibHooks.cs"],
   "id_manifest": "sample/guardrails-ids.json"

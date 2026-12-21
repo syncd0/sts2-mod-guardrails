@@ -61,6 +61,7 @@ internal static class RunScope
 				Guardrails.Logger.Error($"局内状态清理失败（{owner}）：{ex}");
 			}
 		}
+		Observation.Emit("reset", ok: failed == 0, count: snapshot.Length);
 		Guardrails.Logger.Info($"局内状态已清理（{reason}）：{snapshot.Length} 项，失败 {failed} 项");
 	}
 }

@@ -123,10 +123,12 @@ internal static class Features
 		{
 			InstallCore(features);
 			_state = InstallState.Succeeded;
+			Observation.Emit("installed", count: PatchHost.InstalledCount);
 		}
 		catch
 		{
 			_state = InstallState.Failed;
+			Observation.Emit("installed", ok: false);
 			throw;
 		}
 	}
@@ -148,6 +150,7 @@ internal static class Features
 		foreach (Feature feature in _registry.All)
 		{
 			string? failure = feature.Evaluate();
+			Observation.Emit("feature", feature.Id, failure == null);
 			if (failure != null)
 				disabled.Add($"{feature.DisplayName}（{failure}）");
 		}

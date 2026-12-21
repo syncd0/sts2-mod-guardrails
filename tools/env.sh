@@ -25,7 +25,13 @@ _sts2_failed=
 sts2_ready() { # 目录 必需项...：目录里这些文件（或子目录）都在，文件不为空
 	local d="$1" f; shift
 	[ -d "$d" ] || return 1
-	for f in "$@"; do [ -s "$d/$f" ] || return 1; done
+	for f in "$@"; do
+		if [ "$f" = sdk ]; then
+			[ -d "$d/$f" ] || return 1
+		else
+			[ -f "$d/$f" ] && [ -s "$d/$f" ] || return 1
+		fi
+	done
 }
 
 sts2_tmp() { # 上级目录：建一个临时目录，顺便清掉一天前残留的
@@ -54,19 +60,21 @@ if ! sts2_ready "$DOTNET_ROOT" dotnet sdk; then
 fi
 
 # 下载并解开一个 NuGet 包到 $STS2_TOOLS_ROOT/pkgs/<id>_<version>。必需文件用来确认包是对的，也用来识别旧版脚本留下的半成品。
-sts2_fetch_pkg() { # id version 必需文件
+sts2_fetch_pkg() { # id version 必需文件...
 	local id; id="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
 	local d="$STS2_TOOLS_ROOT/pkgs/${id}_$2" name="${id}_$2" tmp
-	sts2_ready "$d" "$3" && return 0
+	sts2_ready "$d" "${@:3}" && return 0
 	tmp="$(sts2_tmp "$STS2_TOOLS_ROOT/pkgs")" \
 		&& curl -fsSL -o "$tmp/pkg.zip" "https://api.nuget.org/v3-flatcontainer/$id/$2/$id.$2.nupkg" \
 		&& unzip -q -o "$tmp/pkg.zip" -d "$tmp/$name" \
-		&& sts2_publish "$tmp" "$name" "$d" "$3" \
+		&& sts2_publish "$tmp" "$name" "$d" "${@:3}" \
 		|| { [ -z "$tmp" ] || rm -rf "$tmp"; echo "env.sh: 下载 $1 $2 失败" >&2; _sts2_failed=1; return 1; }
 }
 
-sts2_fetch_pkg lamali.StS2.RefLib "$STS2_REFLIB_VERSION" ref/net9.0/sts2.dll
-sts2_fetch_pkg STS2.RitsuLib "$RITSULIB_VERSION" lib/net9.0/STS2-RitsuLib.dll
+sts2_fetch_pkg lamali.StS2.RefLib "$STS2_REFLIB_VERSION" \
+	ref/net9.0/sts2.dll ref/net9.0/0Harmony.dll ref/net9.0/GodotSharp.dll
+sts2_fetch_pkg STS2.RitsuLib "$RITSULIB_VERSION" \
+	lib/net9.0/STS2-RitsuLib.dll lib/net9.0/STS2-RitsuLib.Runtime.dll lib/net9.0/STS2-RitsuLib.Shared.dll
 export STS2_REF_DIR="$STS2_TOOLS_ROOT/pkgs/lamali.sts2.reflib_$STS2_REFLIB_VERSION/ref/net9.0"
 export RITSULIB_DIR="$STS2_TOOLS_ROOT/pkgs/sts2.ritsulib_$RITSULIB_VERSION/lib/net9.0"
 # BaseLib（Alchyr.Sts2.BaseLib）：另一个常用框架。只在编译 BaseLib 模组时需要，设 BASELIB_VERSION= 可跳过。

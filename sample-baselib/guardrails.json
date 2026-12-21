@@ -1,7 +1,7 @@
 {
   "framework": "baselib",
   "source": "..",
-  "exclude": ["bin", "obj", ".git", "tests", "sample", "RitsuLib"],
+  "exclude": ["bin", "obj", ".git", "tests", "tools", "sample", "RitsuLib"],
   "localization": null,
   "patch_registry_files": ["SampleBaseLibMod.cs", "HarmonyHooks.cs"],
   "id_manifest": "guardrails-ids.json"

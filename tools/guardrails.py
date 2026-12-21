@@ -2,7 +2,7 @@
 """STS2 模组静态护栏检查（不需要游戏，不需要编译）。支持 RitsuLib、BaseLib 和直接用 Harmony 的模组。
 
 用法：
-  python3 -I tools/guardrails.py [check] [--config guardrails.json] [--strict] [--json]
+  python3 -I tools/guardrails.py [check] [--config guardrails.json] [--against 旧版清单.json] [--strict] [--json]
   python3 -I tools/guardrails.py snapshot [--config guardrails.json] [--allow-removals]
   （Windows 上把 python3 换成 py -3 或 python）
 
@@ -507,7 +507,7 @@ def load_config(path: Path | None) -> tuple[dict, Path]:
     if unknown:
         raise ConfigError(f'配置里有不认识的键：{"、".join(unknown)}')
     framework = user.get('framework', DEFAULT_CONFIG['framework'])
-    if framework not in FRAMEWORK_PRESETS:
+    if not isinstance(framework, str) or framework not in FRAMEWORK_PRESETS:
         raise ConfigError(f'未知的 framework：{framework}（可选 {"、".join(FRAMEWORK_PRESETS)}）')
     rules = user.get('rules', {})
     if not isinstance(rules, dict):
@@ -525,6 +525,9 @@ def load_config(path: Path | None) -> tuple[dict, Path]:
     for key in ('exclude', 'patch_registry_files', 'model_roots', 'extra_model_roots'):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise ConfigError(f'{key} 应该是字符串数组')
+    for key in ('localization', 'patch_register_doc'):
+        if cfg[key] is not None and not isinstance(cfg[key], str):
+            raise ConfigError(f'{key} 应为字符串或 null')
     for key in ('source', 'id_manifest', 'patch_interface'):
         if not isinstance(cfg[key], str) or not cfg[key]:
             raise ConfigError(f'{key} 应该是非空字符串')
@@ -537,13 +540,43 @@ def load_config(path: Path | None) -> tuple[dict, Path]:
     return cfg, base
 
 
+def unique_object(pairs: list[tuple[str, object]]) -> dict:
+    # 默认 JSON 解码会让最后一个同名键覆盖前面的内容，清单里的存档字段会静默消失。
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'重复的键：{key}')
+        result[key] = value
+    return result
+
+
 def read_json(path: Path, what: str) -> dict:
     try:
-        data = json.loads(path.read_text(encoding='utf-8-sig'))
-    except (OSError, ValueError) as e:
+        data = json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_object)
+    except (OSError, ValueError, RecursionError) as e:
         raise ConfigError(f'{what} {path.name} 读不了：{e}')
     if not isinstance(data, dict):
         raise ConfigError(f'{what} {path.name} 顶层应该是对象')
+    return data
+
+
+def read_manifest(path: Path) -> dict:
+    """check 和 snapshot 共用。旧版可以没有 scheme，但不能把损坏的文件当作空基线。"""
+    data = read_json(path, 'ID 清单')
+
+    def check_names(value, field):
+        if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
+            raise ConfigError(f'ID 清单 {path.name} 的 {field} 应该是非空字符串组成的数组')
+
+    if data.get('scheme', 'full-name') not in ('full-name', 'baselib'):
+        raise ConfigError(f'ID 清单 {path.name} 的 scheme 应为 full-name 或 baselib')
+    if not isinstance(data.get('models'), dict):
+        raise ConfigError(f'ID 清单 {path.name} 缺少 models 对象或类型错误')
+    for name, info in data['models'].items():
+        if not name.strip() or not isinstance(info, dict):
+            raise ConfigError(f'ID 清单 {path.name} 的模型名不能为空，模型内容应为对象：{name!r}')
+        check_names(info.get('saved', []), f'{name}.saved')
+    check_names(data.get('saved_fields', []), 'saved_fields')
     return data
 
 
@@ -1014,16 +1047,30 @@ class Checker:
             manifest['saved_fields'] = fields
         return manifest, problems
 
-    def check_id_manifest(self):
+    def check_id_manifest(self, against: list[Path]):
         current, problems = self.scan_models()
         for problem in problems:
             self.add(*problem)
         path = self.base / self.cfg['id_manifest']
+        # 显式传入的旧版清单必须存在，不能因当前清单尚未生成而跳过。
+        seen = set()
+        for release in against:
+            key = release.resolve()
+            if key in seen:
+                continue
+            seen.add(key)
+            old = read_manifest(release)
+            losses = manifest_losses(old, current)
+            for message in losses:
+                self.add('id-manifest', f'[{release}] {message}')
+            self.notes.append(f'旧版清单 {release}：{len(old["models"])} 个已记录模型，{len(losses)} 项不兼容')
+        if seen and path.resolve() in seen:
+            return
         if not path.exists():
             self.notes.append(f'ID 清单 {self.cfg["id_manifest"]} 不存在：发布后运行 snapshot 生成'
                               f'（当前识别到 {len(current["models"])} 个模型）')
             return
-        old = read_json(path, 'ID 清单')
+        old = read_manifest(path)
         for message in manifest_losses(old, current):
             self.add('id-manifest', message)
         if old.get('scheme', 'full-name') == current['scheme']:
@@ -1040,7 +1087,7 @@ class Checker:
                 for rule, message, src, line in self.parse_problems() + problems + self.saved_field_problems()
                 if not self.silenced(rule, src, line)]
 
-    def run(self):
+    def run(self, against: list[Path] | None = None):
         for problem in self.parse_problems():
             self.add(*problem)
         self.check_localization()
@@ -1049,7 +1096,7 @@ class Checker:
         self.check_async_void()
         self.check_static_state()
         self.check_baselib()
-        self.check_id_manifest()
+        self.check_id_manifest(against or [])
 
 
 def manifest_losses(old: dict, new: dict) -> list[str]:
@@ -1094,7 +1141,7 @@ def write_snapshot(checker: Checker, allow_removals: bool) -> int:
         print(f'没有写入 {path.name}：源码里有读不准的地方，先修好再记录：', file=sys.stderr)
         print('\n'.join('  ' + b for b in blockers), file=sys.stderr)
         return 1
-    losses = manifest_losses(read_json(path, 'ID 清单'), manifest) if path.exists() else []
+    losses = manifest_losses(read_manifest(path), manifest) if path.exists() else []
     if losses and not allow_removals:
         print(f'没有写入 {path.name}：会丢掉已记录的内容，旧存档和联机可能会坏：', file=sys.stderr)
         print('\n'.join('  ' + x for x in losses), file=sys.stderr)
@@ -1126,6 +1173,8 @@ def main(argv: list[str]) -> int:
                                  epilog='规则：\n' + '\n'.join(f'  {k:<24}{v[0]:<6}{v[1]}' for k, v in RULES.items()))
     ap.add_argument('command', nargs='?', default='check', choices=['check', 'snapshot'])
     ap.add_argument('--config', type=Path)
+    ap.add_argument('--against', action='append', type=Path, default=[], metavar='FILE',
+                    help='check：额外对照已发布的 ID 清单，可重复。相对路径按当前工作目录解析')
     ap.add_argument('--strict', action='store_true', help='警告也算失败')
     ap.add_argument('--json', action='store_true', help='以 JSON 输出（供 CI 或测试使用）')
     ap.add_argument('--format', choices=['text', 'msbuild'], default='text',
@@ -1135,11 +1184,15 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     try:
         cfg, base = load_config(args.config)
+        if args.against and args.command != 'check':
+            raise ConfigError('--against 只能用于 check，不会更新快照')
+        if args.against and level_of(cfg, 'id-manifest') == 'off':
+            raise ConfigError('--against 需要启用 id-manifest 规则')
         checker = Checker(cfg, base)
         if args.command == 'snapshot':
             return write_snapshot(checker, args.allow_removals)
-        checker.run()
-    except ConfigError as e:
+        checker.run(args.against)
+    except (ConfigError, OSError) as e:
         print(f'配置错误：{e}', file=sys.stderr)
         if args.json:
             print(json.dumps({'findings': [], 'notes': [], 'failed': True, 'config_error': str(e)}, ensure_ascii=False, indent=2))
