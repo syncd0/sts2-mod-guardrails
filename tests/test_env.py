@@ -243,17 +243,23 @@ exit $LASTEXITCODE
     def assertNoDownloads(self):
         self.assertFalse(list(self.nuget.glob('count*')))
 
+    def assertLocalData(self, value):
+        # Windows 的 TEMP 可能含 8.3 短名，Get-Item 会把它展开为长名。
+        path = Path(value)
+        self.assertTrue(path.is_absolute(), value)
+        self.assertTrue(path.samefile(self.data), (path, self.data))
+
     def test_local_harmony_uses_absolute_path_and_no_packages(self):
         props = self.build("'模组 Project' -Sts2Dir '本地 Game' -Framework Harmony '-p:Probe=ok'",
                            STS2_GAME_DIR='missing', RITSULIB_DIR='stale', BASELIB_DIR='stale')
-        self.assertEqual(Path(props['data']), self.data)
+        self.assertLocalData(props['data'])
         self.assertEqual((props['ritsu'], props['base'], props['extra']), ('', '', 'ok'))
         self.assertNoDownloads()
 
     def test_data_directory_skips_reflib_and_unused_framework(self):
         props = self.build("'模组 Project/Test.csproj' -Framework BaseLib", STS2_GAME_DATA_DIR=str(self.data),
                            FAKE_FAIL='lamali.sts2.reflib')
-        self.assertEqual(Path(props['data']), self.data)
+        self.assertLocalData(props['data'])
         self.assertEqual(props['ritsu'], '')
         self.assertTrue((Path(props['base']) / 'BaseLib.dll').is_file())
 
