@@ -13,6 +13,8 @@
 这些东西都是从一个真实模组的重写中整理出来的：57 件遗物、联机交易、旧存档兼容，经历了十几个版本。
 在那个模组上，检查脚本识别出 141 个模型类、66 个补丁类，结果为 0 个错误、76 个警告（警告都是已知的待办）。
 
+[Agent 查询游戏和框架 API](tools/api/README.md) · 写代码前用 Roslyn 查询本地 DLL 中的类型、重载、泛型约束和可重写钩子，结果为 JSON。
+
 ### 为什么需要
 
 模组代码变成屎山，通常不是因为哪一处写得烂，而是几种模式反复出现：
@@ -258,6 +260,8 @@ MIT，见 `LICENSE`。
 <a id="english"></a>
 
 ## English
+
+[Agent API queries](tools/api/README.md) use Roslyn to inspect local game and framework assemblies and return JSON signatures and override candidates.
 
 Engineering guardrails for Slay the Spire 2 mods: a static checker, reusable C# classes, two skills for AI agents, and a set of templates.
 It supports [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib), and also [BaseLib-StS2](https://github.com/Alchyr/BaseLib-StS2) and mods that use plain Harmony.

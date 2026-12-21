@@ -16,6 +16,8 @@ description: 写、改、审查《杀戮尖塔 2》（Slay the Spire 2 / STS2）
    python3 -I <guardrails>/tools/guardrails.py check --config guardrails.json
    ```
 
+3. 改 C# 前按仓库内的 [API 查询指南](../../tools/api/README.md) 核对依赖版本，用 search 找类型、describe 确认重载、overrides 找基类钩子。检查 inputs、status 和 total。缺依赖或结果截断时不要断言 API 不存在。修改后编译目标工程，实机行为另行验证。
+
 ## 打补丁之前：按顺序问
 
 1. **原生钩子**：模型类（遗物、卡牌、能力）上有没有可以 override 的方法？
