@@ -98,6 +98,14 @@ python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py snapshot
 
 新清单会丢掉旧清单里的内容时，`snapshot` 拒绝写入并列出丢了什么；确认这些从未发布过，再加 `--allow-removals`。
 
+如果需要兼容多个已发布版本，把各版的 ID 清单另存为只读副本。每个 `--against` 都会在当前清单之外再检查一个版本，适合发布前或在 CI 中使用。相对路径从运行命令的目录算起。
+
+```bash
+python3 -I tools/guardrails.py check --strict --against releases/v1.json --against releases/v2.json
+```
+
+检查只读源码和清单，不需要检出旧代码。结果会标明是哪一版缺了什么。Windows 用 `py -3` 替换 `python3`。显式指定的清单缺失、清单格式损坏、配置或清单包含重复键时返回 2。即使加 `--allow-removals`，也不能覆盖格式损坏的清单。
+
 配置里的 `"framework"` 取 `"ritsulib"`（默认）、`"baselib"` 或 `"harmony"`，决定补丁类、登记写法和 ID 清单的识别方式。
 
 单点放行：在代码行上（或上一行）写 `// guardrails:allow <规则名> <理由>`。全局缓存之类确实要跨局保留的静态字段，写 `// guardrails:global <理由>`。
@@ -341,6 +349,14 @@ python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py snapshot
 Commit the generated `guardrails-ids.json`. From then on, `check` reports an error whenever someone renames or moves a released model, or deletes a `[SavedProperty]`.
 
 If the new manifest would lose anything the old one has, `snapshot` refuses to write and lists what is missing. Add `--allow-removals` only when those were never released.
+
+To support several releases, keep a copy of each published ID manifest. Each `--against` adds one file to the normal checks without replacing the current manifest. Paths are relative to the working directory.
+
+```bash
+python3 -I tools/guardrails.py check --strict --against releases/v1.json --against releases/v2.json
+```
+
+This reads the current source and the manifests without checking out old code or writing files. Each loss identifies the affected release. On Windows use `py -3` in place of `python3`. A missing explicit manifest, malformed manifest or duplicate config or manifest key returns 2. Even `snapshot --allow-removals` refuses to overwrite a malformed manifest.
 
 The config key `"framework"` is `"ritsulib"` (default), `"baselib"` or `"harmony"`; it decides how patch classes, registrations and the ID manifest are recognized.
 

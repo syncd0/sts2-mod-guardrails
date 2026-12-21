@@ -106,6 +106,77 @@ class SnapshotKeepsBaseline(ModCase):  # 01
         self.assertEqual(set(self.ids['models']), {'M.Lamp', 'M.Torch'})
 
 
+class ReleaseManifests(ModCase):
+    def setUp(self):
+        super().setUp()
+        self.make({'a.cs': LAMP})
+        self.snapshot()
+        self.local = self.mod / 'ids.json'
+        self.old = self.mod / '发布 v1.json'
+        shutil.copyfile(self.local, self.old)
+
+    def test_removal_after_refresh_is_still_caught(self):
+        self.edit('a.cs', 'Fuel', 'Oil')
+        self.snapshot('--allow-removals')
+        self.assertEqual(self.check()[0], 0)
+        before = [p.read_bytes() for p in (self.old, self.local)]
+        code, result = self.check('--against', self.old, '--against', self.old)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(result['findings']), 1)
+        issue = result['findings'][0]
+        self.assertEqual(issue['rule'], 'id-manifest')
+        self.assertIn(self.old.name, issue['message'])
+        self.assertIn('Fuel', issue['message'])
+        self.assertEqual(before, [p.read_bytes() for p in (self.old, self.local)])
+
+    def test_all_releases_and_current_are_checked(self):
+        extra = self.mod / 'v2.json'
+        extra.write_text('{"models":{"M.Lost":{}}}', encoding='utf-8-sig')  # 旧版无 scheme
+        self.local.write_text('{"models":{},"saved_fields":["Player_Test"]}', encoding='utf-8')
+        self.edit('a.cs', 'Fuel', 'Oil')
+        code, result = self.check('--against', self.old, '--against', extra)
+        self.assertEqual(code, 1)
+        messages = '\n'.join(f['message'] for f in result['findings'])
+        for token in ('Fuel', 'M.Lost', 'Player_Test', self.old.name, extra.name):
+            self.assertIn(token, messages)
+
+    def test_missing_default_does_not_skip_requested_release(self):
+        self.local.unlink()
+        self.assertEqual(self.check('--against', self.old)[0], 0)
+        self.edit('a.cs', 'Fuel', 'Oil')
+        p = self.cli('check', '--format', 'msbuild', '--against', self.old)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('error GR-id-manifest', p.stdout)
+        self.assertIn('Fuel', p.stdout)
+
+    def test_missing_release_or_disabled_rule_is_a_configuration_error(self):
+        code, result = self.check('--against', self.mod / 'missing.json')
+        self.assertEqual(code, 2)
+        self.assertIn('missing.json', result['config_error'])
+        self.config(source='src', rules={'id-manifest': 'off'})
+        self.assertEqual(self.check('--against', self.old)[0], 2)
+
+    def test_snapshot_cannot_target_a_release(self):
+        before = self.local.read_bytes()
+        self.edit('a.cs', 'Fuel', 'Oil')
+        p = self.cli('snapshot', '--allow-removals', '--against', self.old)
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(self.local.read_bytes(), before)
+        self.assertEqual(self.old.read_bytes(), before)
+
+    def test_invalid_manifests_never_overwritten(self):
+        for raw in ('{}', '{"models":[]}', '{"models":{"M.Lamp":null}}',
+                    '{"models":{"M.Lamp":{"saved":"Fuel"}}}', '{"models":{},"saved_fields":[[]]}',
+                    '{"models":{"Lamp":{"saved":["Fuel"]},"Lamp":{}}}', '{"models":{},"scheme":42}'):
+            with self.subTest(raw=raw):
+                self.local.write_bytes(raw.encode())
+                code, result = self.check()
+                self.assertEqual(code, 2)
+                self.assertIn('ids.json', result['config_error'])
+                self.assertEqual(self.cli('snapshot', '--allow-removals').returncode, 2)
+                self.assertEqual(self.local.read_bytes(), raw.encode())
+
+
 class SavedSpireFieldKeys(ModCase):  # 05
     def key(self, decl):
         self.make({'a.cs': f'namespace M;\npublic static class F {{\n\tconst string Key = "FromConst";\n\t{decl}\n}}\n'}, 'baselib')

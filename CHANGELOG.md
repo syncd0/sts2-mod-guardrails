@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- `check --against FILE` 可重复指定多个已发布版本的 ID 清单。配置和清单拒绝重复键，损坏的清单无法被快照覆盖。
+- Repeat `check --against FILE` to verify multiple release manifests. Duplicate keys in configs and manifests are rejected, and snapshots cannot replace malformed manifests.
+
 - Windows 构建支持按框架下载依赖。使用本机游戏时跳过 RefLib，并按调用位置解析相对路径。显式游戏路径错误、工程目录含多个项目时返回 2 并提示修正。
 - Windows builds can fetch only the selected framework and skip RefLib when using a local game. Relative paths resolve from the caller's location. Invalid explicit game paths and ambiguous project directories now exit with code 2.
 
