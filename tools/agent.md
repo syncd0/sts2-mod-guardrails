@@ -2,6 +2,8 @@
 
 从护栏仓库根目录运行下列示例。Windows 可将 python3 换成 py -3。检查外部项目时传入该项目的 --config 路径。以下新接口输出单个 JSON 对象，包含 schema（当前为 1）、status 和 result。退出码 0 表示本次查询或操作成功，1 表示发现问题、未观测到或目标不唯一，2 表示输入或分析环境不完整。先判断退出码和 status，再使用结果。旧版 guardrails.py --json 和预检输出保持兼容。
 
+也可用 [MCP 服务](mcp/README.md)将这些能力接入 Codex 或 Claude Code。
+
 ## 改之前
 
 ```bash

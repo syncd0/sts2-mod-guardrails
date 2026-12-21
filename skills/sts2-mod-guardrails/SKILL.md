@@ -9,6 +9,8 @@ description: 写、改、审查《杀戮尖塔 2》（Slay the Spire 2 / STS2）
 
 ## 开始之前
 
+已连接 [Guardrails MCP](../../tools/mcp/README.md) 时先调用 get_project_context 和 check_mod。查看返回的 status、result 和实际工具列表。未授权构建与写入时不要自行修改客户端权限。
+
 完整工具见 [Agent 迭代指南](../../tools/agent.md)。用 `python3 -I <guardrails>/tools/agent.py context --config guardrails.json` 确认源码范围，用 check 保存前后诊断。重构前用 impact 检查引用，分析不完整时不要判定没有调用者。部署限于已初始化的隔离测试目录，运行后用 observe 和 gamelog.py diagnose 核对证据。没有本次运行的证据时明确写未验证。
 
 1. 先确认模组用的框架：RitsuLib，还是 BaseLib / 纯 Harmony（配置里 `"framework"` 填 `ritsulib` / `baselib` / `harmony`）。

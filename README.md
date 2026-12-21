@@ -13,6 +13,8 @@
 这些东西都是从一个真实模组的重写中整理出来的：57 件遗物、联机交易、旧存档兼容，经历了十几个版本。
 在那个模组上，检查脚本识别出 141 个模型类、66 个补丁类，结果为 0 个错误、76 个警告（警告都是已知的待办）。
 
+[接入 Codex 和 Claude Code](tools/mcp/README.md) · 本地 MCP 服务，默认只读。
+
 [Agent 迭代指南](tools/agent.md) · 项目上下文、JSON 诊断、影响分析、隔离部署与回滚、运行时观测和日志诊断。
 
 [Agent 查询游戏和框架 API](tools/api/README.md) · 写代码前用 Roslyn 查询本地 DLL 中的类型、重载、泛型约束和可重写钩子，结果为 JSON。
@@ -262,6 +264,8 @@ MIT，见 `LICENSE`。
 <a id="english"></a>
 
 ## English
+
+[Connect Codex and Claude Code](tools/mcp/README.md) through the optional local stdio server.
 
 [Agent iteration guide](tools/agent.md) covers project context, diagnostics, symbol impact, isolated deployment, rollback and runtime observations.
 

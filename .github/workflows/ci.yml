@@ -59,3 +59,11 @@ jobs:
           Pop-Location
           python -I tests/api_queries.py
           exit $LASTEXITCODE
+      - name: MCP stdio 客户端联调
+        shell: pwsh
+        run: |
+          . ./tools/env.ps1
+          python -m pip install -r tools/mcp/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I tests/mcp_contract.py
+          exit $LASTEXITCODE
