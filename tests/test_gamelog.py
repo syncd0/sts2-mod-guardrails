@@ -283,7 +283,8 @@ class Diagnosis(LogCase):
             with self.subTest(args=args):
                 self.assertTrue(self.diagnosis(*args, code=2)['message'])
         result = self.diagnosis(log='/Users/Alice/nope/godot.log', code=2)
-        self.assertIn('/Users/<user>/nope/godot.log', result['message'])
+        self.assertNotIn('Alice', result['message'])
+        self.assertIn(str(Path('/Users/<user>/nope/godot.log')), result['message'])
 
     def test_rotated_log_is_not_treated_as_the_marked_case(self):
         start = self.mark()
