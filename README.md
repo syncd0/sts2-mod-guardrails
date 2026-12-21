@@ -161,7 +161,16 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 #### 6. Windows 开发者
 
 - **检查脚本**：Windows 上一般没有 `python3` 命令，用 `py -3 -I tools\guardrails.py check`（Python 官方安装器自带 `py`）或 `python -I ...`。输出被重定向到文件时统一用 UTF-8，不会因为系统代码页乱码。
-- **编译**：`tools\build.ps1 <工程目录>`，Windows PowerShell 5.1 和 PowerShell 7 都能用，环境变量和 `build.sh` 相同；工具链默认放在 `%LOCALAPPDATA%\sts2-mod-tools`。PATH 里已有 .NET 9 SDK（装了 Visual Studio 或 Rider 通常就有）时直接用它，否则自动下载。装了游戏的话加 `-Sts2Dir "C:\...\Slay the Spire 2"`（或设环境变量 `STS2_GAME_DIR`），改用游戏自带的程序集，版本和玩家运行的完全一致。额外的 dotnet 参数要加引号，例如 `'-p:Foo=1'`，否则 PowerShell 会把它当成自己的参数。
+- **编译**　Windows PowerShell 5.1 和 PowerShell 7 均可运行。默认复用 PATH 中的 .NET 9 SDK，缺少时下载到 `%LOCALAPPDATA%\sts2-mod-tools`。工程目录包含多个项目时，请指定一个 `.csproj`。额外的 dotnet 参数请加引号，例如 `'-p:Foo=1'`。
+
+```powershell
+.\tools\build.ps1 .\sample -Framework RitsuLib
+.\tools\build.ps1 .\sample-baselib -Framework BaseLib
+.\tools\build.ps1 .\sample\Sample.csproj -Framework RitsuLib -Sts2Dir 'D:\SteamLibrary\steamapps\common\Slay the Spire 2'
+```
+
+- **选择依赖**　不传 `-Framework` 时默认 `All`，沿用原有行为。单框架项目可以指定 `RitsuLib` 或 `BaseLib`，纯 Harmony 项目选 `Harmony`，跳过这两套框架包。直接运行 `. .\tools\env.ps1` 时可用 `-ModFramework` 做同样选择。
+- **本机游戏**　依次采用显式 `-Sts2Dir`、`STS2_GAME_DIR`（游戏根目录）或 `STS2_GAME_DATA_DIR`（直接包含 `sts2.dll` 的目录）。支持相对路径、中文和空格。找到本地程序集时跳过 RefLib 下载。显式路径无效时返回 2，环境变量路径无效时警告并回退到引用包。依赖准备失败返回 3。工程自身的 NuGet 还原仍可能需要网络。
 - **在 Visual Studio / Rider 里编译时自动检查**：在模组 `.csproj` 末尾加 `<Import Project="path\to\sts2-mod-guardrails\templates\Sts2Guardrails.targets" />`。每次编译前跑一遍检查，结果进错误列表，双击跳到对应行；有错误时编译停在复制进 mods 文件夹之前。用 `-p:RunGuardrails=false` 关掉，`-p:GuardrailsStrict=true` 让警告也算失败。命令行也可以直接用 `guardrails.py check --format msbuild` 得到同样的格式。
 - **游戏路径**：这个 targets 文件也认常见模板的写法：Alchyr 的 BaseLib 模板用的 `Sts2Path`、社区教程用的 `Sts2Dir`、环境变量 `STS2_GAME_DATA_DIR`，都会换算成 `Sts2DataDir`（按系统选 `data_sts2_windows_x86_64` 等子目录）。已经设了 `Sts2DataDir` 的不会被改动。
 - **换行符**：`.gitattributes` 把源码统一成 LF；检查脚本对 CRLF 文件给出的结果与 LF 完全相同（有测试覆盖）。
@@ -396,7 +405,16 @@ Copy `templates/guardrails-ci.yml` into your mod repository's `.github/workflows
 #### 6. Windows developers
 
 - **Checker**: Windows usually has no `python3` command; use `py -3 -I tools\guardrails.py check` (the official Python installer ships `py`) or `python -I ...`. Output redirected to a file is always UTF-8, so it does not garble under the system code page.
-- **Build**: `tools\build.ps1 <project dir>` works on Windows PowerShell 5.1 and PowerShell 7, with the same environment variables as `build.sh`; tools go to `%LOCALAPPDATA%\sts2-mod-tools` by default. If a .NET 9 SDK is already on PATH (Visual Studio or Rider usually installs one), it is used; otherwise one is downloaded. With the game installed, add `-Sts2Dir "C:\...\Slay the Spire 2"` (or set `STS2_GAME_DIR`) to compile against the game's own assemblies, which match exactly what players run. Quote extra dotnet arguments, e.g. `'-p:Foo=1'`, or PowerShell treats them as its own parameters.
+- **Build** with Windows PowerShell 5.1 or PowerShell 7. The script reuses a .NET 9 SDK on PATH or installs one under `%LOCALAPPDATA%\sts2-mod-tools`. Pass a specific `.csproj` when a directory has multiple projects. Quote additional dotnet arguments such as `'-p:Foo=1'`.
+
+```powershell
+.\tools\build.ps1 .\sample -Framework RitsuLib
+.\tools\build.ps1 .\sample-baselib -Framework BaseLib
+.\tools\build.ps1 .\sample\Sample.csproj -Framework RitsuLib -Sts2Dir 'D:\SteamLibrary\steamapps\common\Slay the Spire 2'
+```
+
+- **Dependencies** default to `-Framework All` for compatibility. Choose `RitsuLib` or `BaseLib` to fetch only one framework, or `Harmony` to skip both. When dot-sourcing `. .\tools\env.ps1`, use `-ModFramework` for the same selection.
+- **Local game** paths are checked in priority order, starting with `-Sts2Dir`, then `STS2_GAME_DIR` (game root), then `STS2_GAME_DATA_DIR` (directory containing `sts2.dll`). Relative paths, spaces and Unicode are supported. Local assemblies skip the RefLib download. An invalid explicit path exits with code 2. Invalid environment paths warn and fall back to RefLib. Dependency setup failures exit with code 3. The project's own NuGet restore may still need network access.
 - **Check on every build in Visual Studio / Rider**: add `<Import Project="path\to\sts2-mod-guardrails\templates\Sts2Guardrails.targets" />` at the end of your mod's `.csproj`. The checker runs before each compile, findings appear in the error list and double-clicking jumps to the line; on errors the build stops before the mod is copied into the mods folder. Turn it off with `-p:RunGuardrails=false`; make warnings fail with `-p:GuardrailsStrict=true`. On the command line, `guardrails.py check --format msbuild` produces the same format.
 - **Game path**: the targets file also understands the common template conventions: `Sts2Path` (Alchyr's BaseLib template), `Sts2Dir` (community tutorial) and the `STS2_GAME_DATA_DIR` environment variable are all mapped to `Sts2DataDir` (picking `data_sts2_windows_x86_64` or the matching folder per OS). An existing `Sts2DataDir` is left alone.
 - **Line endings**: `.gitattributes` normalizes sources to LF; the checker gives identical results for CRLF files (covered by a test).

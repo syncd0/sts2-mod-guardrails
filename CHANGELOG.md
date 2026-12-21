@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- Windows 构建支持按框架下载依赖。使用本机游戏时跳过 RefLib，并按调用位置解析相对路径。显式游戏路径错误、工程目录含多个项目时返回 2 并提示修正。
+- Windows builds can fetch only the selected framework and skip RefLib when using a local game. Relative paths resolve from the caller's location. Invalid explicit game paths and ambiguous project directories now exit with code 2.
+
 - 新增 `sts2-verify` skill：本机有游戏和 STS2MCP 的开发者，冷检查之后派 `sts2-tester` 子代理实机检查，主会话截日志、写回报、复核并整理下一步方向。
 - 新增子代理定义模板 `templates/claude-agents/sts2-tester.md`（只给 STS2MCP 和只读工具）和 STS2MCP 的 MCP 配置示例 `templates/sts2mcp.mcp.json`。
 - 新增 `tools/sts2_preflight.py`：开测前检查部署的 DLL 是否为刚编译的版本、游戏里跑的是不是这一版（比对 `Guardrails.Init` 写进日志的构建标识）、STS2MCP 是否可连且与日志一致、模组是否加载。没有证据的项目标「未验证」，不算通过。

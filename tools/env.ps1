@@ -14,6 +14,11 @@
 #
 # 引用程序集（lamali.StS2.RefLib）只有类型签名、没有方法体：能编译，但不能拿来推断游戏行为。
 
+param(
+	[switch]$SkipRefLib,
+	[ValidateSet('All', 'RitsuLib', 'BaseLib', 'Harmony')][string]$ModFramework = 'All'
+)
+
 $script:IsWin = ($env:OS -eq 'Windows_NT')
 $script:PathSep = [System.IO.Path]::PathSeparator
 
@@ -99,7 +104,7 @@ function Sts2-Publish([string]$Tmp, [string]$From, [string]$Dir, [string[]]$File
 
 # 选 dotnet：优先系统自带的 9.x SDK
 $script:UseSystemDotnet = $false
-$sysDotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+$sysDotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($sysDotnet) {
 	$sdks = & $sysDotnet.Source --list-sdks 2>$null
 	if ($sdks -match '^9\.') { $script:UseSystemDotnet = $true }
@@ -158,13 +163,22 @@ function Sts2-FetchPkg([string]$Id, [string]$Version, [string]$Required) {
 	}
 }
 
-Sts2-FetchPkg 'lamali.StS2.RefLib' $env:STS2_REFLIB_VERSION 'ref/net9.0/sts2.dll'
-Sts2-FetchPkg 'STS2.RitsuLib' $env:RITSULIB_VERSION 'lib/net9.0/STS2-RitsuLib.dll'
-$env:STS2_REF_DIR = Join-Path $ToolsRoot "pkgs/lamali.sts2.reflib_$($env:STS2_REFLIB_VERSION)/ref/net9.0"
-$env:RITSULIB_DIR = Join-Path $ToolsRoot "pkgs/sts2.ritsulib_$($env:RITSULIB_VERSION)/lib/net9.0"
-# BaseLib（Alchyr.Sts2.BaseLib）：只在编译 BaseLib 模组时需要，设 BASELIB_VERSION= 可跳过。
-$env:BASELIB_DIR = ''
-if ($env:BASELIB_VERSION) {
+# 默认保持两套框架。显式选择时不下载无关依赖，也不沿用上一次构建的路径。
+$env:STS2_REF_DIR = $null
+$env:RITSULIB_DIR = $null
+$env:BASELIB_DIR = $null
+if (-not $SkipRefLib) {
+	Sts2-FetchPkg 'lamali.StS2.RefLib' $env:STS2_REFLIB_VERSION 'ref/net9.0/sts2.dll'
+	$env:STS2_REF_DIR = Join-Path $ToolsRoot "pkgs/lamali.sts2.reflib_$($env:STS2_REFLIB_VERSION)/ref/net9.0"
+}
+if ($ModFramework -in 'All', 'RitsuLib') {
+	Sts2-FetchPkg 'STS2.RitsuLib' $env:RITSULIB_VERSION 'lib/net9.0/STS2-RitsuLib.dll'
+	$env:RITSULIB_DIR = Join-Path $ToolsRoot "pkgs/sts2.ritsulib_$($env:RITSULIB_VERSION)/lib/net9.0"
+}
+if ($ModFramework -eq 'BaseLib' -and -not $env:BASELIB_VERSION) {
+	throw '选择 BaseLib 时 BASELIB_VERSION 不能为空'
+}
+if ($env:BASELIB_VERSION -and $ModFramework -in 'All', 'BaseLib') {
 	Sts2-FetchPkg 'Alchyr.Sts2.BaseLib' $env:BASELIB_VERSION 'lib/net9.0/BaseLib.dll'
 	$env:BASELIB_DIR = Join-Path $ToolsRoot "pkgs/alchyr.sts2.baselib_$($env:BASELIB_VERSION)/lib/net9.0"
 }
@@ -194,11 +208,11 @@ function Sts2-FetchSrc([string]$Name, [string]$Url) {
 
 if ($env:STS2_FETCH_SOURCES -eq '1') {
 	# RitsuLib 源码：带注释和中英文指南，查 API 用法最快。
-	if (Sts2-FetchSrc "STS2-RitsuLib_v$($env:RITSULIB_VERSION)" "https://github.com/BAKAOLC/STS2-RitsuLib/archive/refs/tags/v$($env:RITSULIB_VERSION).zip") {
+	if ($env:RITSULIB_DIR -and (Sts2-FetchSrc "STS2-RitsuLib_v$($env:RITSULIB_VERSION)" "https://github.com/BAKAOLC/STS2-RitsuLib/archive/refs/tags/v$($env:RITSULIB_VERSION).zip")) {
 		$env:RITSULIB_SRC_DIR = Join-Path $ToolsRoot "src/STS2-RitsuLib_v$($env:RITSULIB_VERSION)"
 	}
 	# BaseLib 源码：Wiki 之外查 API 行为最直接的地方。
-	if ($env:BASELIB_VERSION) {
+	if ($env:BASELIB_DIR) {
 		if (Sts2-FetchSrc "BaseLib-StS2_v$($env:BASELIB_VERSION)" "https://github.com/Alchyr/BaseLib-StS2/archive/refs/tags/v$($env:BASELIB_VERSION).zip") {
 			$env:BASELIB_SRC_DIR = Join-Path $ToolsRoot "src/BaseLib-StS2_v$($env:BASELIB_VERSION)"
 		}

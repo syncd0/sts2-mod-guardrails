@@ -35,8 +35,8 @@ function global:Invoke-WebRequest([switch]$UseBasicParsing, [string]$Uri, [strin
 '''
 
 
-class FetchCase:
-    """两种脚本共用同一组用例。"""
+class FakeDownloads:
+    """生成离线测试包和独立缓存。"""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -59,6 +59,8 @@ class FetchCase:
                     'FAKE_FAIL': '', 'STS2_REFLIB_VERSION': '1', 'RITSULIB_VERSION': '1', 'BASELIB_VERSION': '1',
                     'STS2_FETCH_SOURCES': '0'}
 
+
+class FetchCase(FakeDownloads):
     def start(self, **env):
         return subprocess.Popen(self.command(), env={**self.env, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 start_new_session=os.name != 'nt')
@@ -178,7 +180,7 @@ class PowerShell(FetchCase, unittest.TestCase):
         script = self.dir / 'run.ps1'
         script.write_text(IWR + f'''
 $ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath '{self.dir}'
+Set-Location -LiteralPath $PSScriptRoot
 try {{ . '{TOOLS / "env.ps1"}' }} catch {{ [Console]::Error.WriteLine("$_"); exit 3 }}
 foreach ($f in "$env:STS2_REF_DIR/sts2.dll", "$env:RITSULIB_DIR/STS2-RitsuLib.dll", "$env:BASELIB_DIR/BaseLib.dll") {{
 	if (-not (Test-Path -LiteralPath $f) -or (Get-Item -LiteralPath $f).Length -eq 0) {{ exit 4 }}
@@ -191,9 +193,86 @@ foreach ($f in "$env:STS2_REF_DIR/sts2.dll", "$env:RITSULIB_DIR/STS2-RitsuLib.dl
         p.kill()
 
     def test_relative_root_follows_the_current_location(self):
+        self.root = self.root.rename(self.dir / '工具 缓存')
         code, out = self.finish(self.start(STS2_TOOLS_ROOT=self.root.name))
         self.assertEqual((code, out.count('READY')), (0, 1), out)
         self.assertReady()
+
+
+@unittest.skipIf(not POWERSHELL or not shutil.which('dotnet'), '需要 PowerShell 和 .NET SDK')
+class PowerShellBuild(FakeDownloads, unittest.TestCase):
+    """真实运行 build.ps1 和 MSBuild，下载替身只读本地 ZIP，无需游戏和网络。"""
+
+    def setUp(self):
+        if not any(s.startswith(b'9.') for s in subprocess.check_output(['dotnet', '--list-sdks']).splitlines()):
+            self.skipTest('需要 .NET 9 SDK')
+        super().setUp()
+        for key in ('STS2_GAME_DIR', 'STS2_GAME_DATA_DIR', 'BUILD_SLOT'):
+            self.env.pop(key, None)
+        self.env['BUILD_SCRIPT'] = str(TOOLS / 'build.ps1')
+        self.env['STS2_TOOLS_ROOT'] = str(self.dir / '工具 缓存')
+        self.project = self.dir / '模组 Project'
+        self.project.mkdir()
+        self.data = self.dir / '本地 Game' / 'data_sts2_windows_x86_64'
+        self.data.mkdir(parents=True)
+        (self.data / 'sts2.dll').write_bytes(b'game')
+        (self.project / 'Test.csproj').write_text('''<Project DefaultTargets="Build">
+  <Target Name="Restore" />
+  <Target Name="Build">
+    <WriteLinesToFile File="received.txt" Overwrite="true"
+      Lines="data=$(Sts2DataDir);ritsu=$(RitsuLibDir);base=$(BaseLibDir);extra=$(Probe)" />
+  </Target>
+</Project>''', encoding='utf-8')
+
+    def build(self, args, expected=0, **env):
+        script = self.dir / 'build-test.ps1'
+        script.write_text(IWR + '''
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+& $env:BUILD_SCRIPT ''' + args + '''
+exit $LASTEXITCODE
+''', encoding='utf-8-sig')
+        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                 '-File', str(script)], env={**self.env, **env}, timeout=60,
+                                capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        if expected == 0:
+            lines = (self.project / 'received.txt').read_text(encoding='utf-8-sig').splitlines()
+            return dict(line.split('=', 1) for line in lines)
+
+    def assertNoDownloads(self):
+        self.assertFalse(list(self.nuget.glob('count*')))
+
+    def test_local_harmony_uses_absolute_path_and_no_packages(self):
+        props = self.build("'模组 Project' -Sts2Dir '本地 Game' -Framework Harmony '-p:Probe=ok'",
+                           STS2_GAME_DIR='missing', RITSULIB_DIR='stale', BASELIB_DIR='stale')
+        self.assertEqual(Path(props['data']), self.data)
+        self.assertEqual((props['ritsu'], props['base'], props['extra']), ('', '', 'ok'))
+        self.assertNoDownloads()
+
+    def test_data_directory_skips_reflib_and_unused_framework(self):
+        props = self.build("'模组 Project/Test.csproj' -Framework BaseLib", STS2_GAME_DATA_DIR=str(self.data),
+                           FAKE_FAIL='lamali.sts2.reflib')
+        self.assertEqual(Path(props['data']), self.data)
+        self.assertEqual(props['ritsu'], '')
+        self.assertTrue((Path(props['base']) / 'BaseLib.dll').is_file())
+
+    def test_ritsulib_build_does_not_require_baselib(self):
+        props = self.build("'模组 Project' -Framework RitsuLib", FAKE_FAIL='alchyr.sts2.baselib')
+        self.assertEqual(props['base'], '')
+        self.assertTrue((Path(props['data']) / 'sts2.dll').is_file())
+        self.assertTrue((Path(props['ritsu']) / 'STS2-RitsuLib.dll').is_file())
+
+    def test_invalid_explicit_game_and_ambiguous_project_stop_before_download(self):
+        self.build("'模组 Project' -Sts2Dir '不存在'", expected=2)
+        (self.project / 'Other.csproj').touch()
+        self.build("'模组 Project'", expected=2)
+        self.build("'missing.csproj'", expected=2)
+        self.assertNoDownloads()
+
+    def test_required_download_failure_stops_before_msbuild(self):
+        self.build("'模组 Project' -Framework RitsuLib", expected=3, FAKE_FAIL='sts2.ritsulib')
+        self.assertFalse((self.project / 'received.txt').exists())
 
 
 if __name__ == '__main__':
