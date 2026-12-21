@@ -178,6 +178,7 @@ class PowerShell(FetchCase, unittest.TestCase):
         script = self.dir / 'run.ps1'
         script.write_text(IWR + f'''
 $ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath '{self.dir}'
 try {{ . '{TOOLS / "env.ps1"}' }} catch {{ [Console]::Error.WriteLine("$_"); exit 3 }}
 foreach ($f in "$env:STS2_REF_DIR/sts2.dll", "$env:RITSULIB_DIR/STS2-RitsuLib.dll", "$env:BASELIB_DIR/BaseLib.dll") {{
 	if (-not (Test-Path -LiteralPath $f) -or (Get-Item -LiteralPath $f).Length -eq 0) {{ exit 4 }}
@@ -188,6 +189,11 @@ foreach ($f in "$env:STS2_REF_DIR/sts2.dll", "$env:RITSULIB_DIR/STS2-RitsuLib.dl
 
     def kill(self, p):
         p.kill()
+
+    def test_relative_root_follows_the_current_location(self):
+        code, out = self.finish(self.start(STS2_TOOLS_ROOT=self.root.name))
+        self.assertEqual((code, out.count('READY')), (0, 1), out)
+        self.assertReady()
 
 
 if __name__ == '__main__':

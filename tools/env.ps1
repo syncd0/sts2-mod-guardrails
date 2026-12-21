@@ -30,6 +30,8 @@ if ($env:STS2_TOOLS_ROOT) {
 } else {
 	$ToolsRoot = Join-Path $HOME '.cache/sts2-mod-tools'
 }
+# 换成绝对路径：下面的 .NET 接口不认 PowerShell 的当前目录
+$ToolsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ToolsRoot)
 $env:STS2_TOOLS_ROOT = $ToolsRoot
 $env:STS2_REFLIB_VERSION = Get-EnvOr 'STS2_REFLIB_VERSION' '0.115.0'
 $env:RITSULIB_VERSION = Get-EnvOr 'RITSULIB_VERSION' '0.6.18'
@@ -70,6 +72,12 @@ function Sts2-Tmp([string]$Parent) {
 	$t = Join-Path $Parent ('.tmp.' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 	New-Item -ItemType Directory -Path $t | Out-Null
 	return $t
+}
+
+# 解压到一个还不存在的目录。不用 Expand-Archive：5.1 可能加载到给新版 .NET 写的同名模块，调用时报参数个数不对。
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Sts2-Unzip([string]$Zip, [string]$Dir) {
+	[IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dir)
 }
 
 # 把准备好的目录改名到位。别的进程抢先了就用它的。
@@ -137,10 +145,10 @@ function Sts2-FetchPkg([string]$Id, [string]$Version, [string]$Required) {
 	$tmp = $null
 	try {
 		$tmp = Sts2-Tmp (Join-Path $ToolsRoot 'pkgs')
-		$zip = Join-Path $tmp 'pkg.zip'   # 5.1 的 Expand-Archive 只认 .zip 扩展名
+		$zip = Join-Path $tmp 'pkg.zip'
 		Invoke-WebRequest -UseBasicParsing -Uri "https://api.nuget.org/v3-flatcontainer/$lid/$Version/$lid.$Version.nupkg" -OutFile $zip
 		$out = Join-Path $tmp 'out'
-		Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
+		Sts2-Unzip $zip $out
 		Sts2-Publish $tmp $out $d @($Required)
 	} catch {
 		[Console]::Error.WriteLine("env.ps1: 下载 $Id $Version 失败：$_")
@@ -171,7 +179,7 @@ function Sts2-FetchSrc([string]$Name, [string]$Url) {
 		$zip = Join-Path $tmp 'src.zip'
 		Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $zip
 		$out = Join-Path $tmp 'out'
-		Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
+		Sts2-Unzip $zip $out
 		# GitHub 的包外层多一层目录，等价于 tar --strip-components=1
 		$inner = Get-ChildItem -LiteralPath $out | Select-Object -First 1
 		Sts2-Publish $tmp $inner.FullName $d @('README.md')
