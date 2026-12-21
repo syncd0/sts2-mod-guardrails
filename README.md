@@ -255,6 +255,7 @@ Windows 上把 `python3` 换成 `py -3`，`tools/build.sh` 换成 `tools\build.p
 - `lamali.StS2.RefLib`：让没有游戏的机器也能编译模组的引用程序集包。
 - [sts2-sim](https://github.com/iRyougi/sts2-sim)：社区移植的单人模拟器，查原版逻辑时的旁证。
 - 本仓库的代码、检查规则和文档是在 Claude（Anthropic 的 AI 助手）协助下编写的。
+- Codex 中的 GPT-6.3 Astra（OpenAI）：审核了本仓库的代码，并协助编写了 Windows 构建改进和给 AI agent 的本地工具。
 
 ### 许可证
 
@@ -515,6 +516,7 @@ On Windows, use `py -3` instead of `python3` and `tools\build.ps1` instead of `t
 - `lamali.StS2.RefLib`: the reference assembly package that lets machines without the game build mods.
 - [sts2-sim](https://github.com/iRyougi/sts2-sim): a community single-player port, useful as secondary evidence of vanilla logic.
 - The code, checker rules and docs in this repository were written with the help of Claude, an AI assistant by Anthropic.
+- GPT-6.3 Astra in Codex (OpenAI): audited the code in this repository and helped write the Windows build improvements and the local tools for AI agents.
 
 ### License
 
