@@ -177,34 +177,52 @@ def get_state(record):
     return state
 
 
+def mods_parts(value):
+    parts = value.replace('\\', '/').split('/')
+    if not value or not all(NAME.fullmatch(part) for part in parts):
+        raise Invalid(f'Expected a path inside the test root, such as mods: {value!r}')
+    return [portable_name(part) for part in parts]
+
+
+def mods_path(root, parts, device):
+    path = root
+    for part in parts:
+        path = child(path, part)
+        directory(path, device=device)
+    return path
+
+
 def root_marker(root):
     info = directory(root)
     return {'schema': SCHEMA, 'root': os.path.normcase(str(root)),
             'device': info.st_dev, 'inode': info.st_ino}
 
 
-def init(root, confirm):
+def init(root, confirm, mods_dir):
     if not confirm:
         raise Invalid('Initialization requires --confirm-isolated-test-root.')
     if root == Path(root.anchor) or any(root.iterdir()):
         raise Invalid('Initialize an existing empty directory reserved for the test copy.')
+    parts = mods_parts(mods_dir)
     sidecar = root / STATE_DIR
     sidecar.mkdir()
-    mods = root / 'mods'
-    created_mods = False
+    created = []
     try:
-        mods.mkdir()
-        created_mods = True
+        path = root
+        for part in parts:
+            path = path / part
+            path.mkdir()
+            created.append(path)
         with (sidecar / 'lock').open('xb') as stream:
             stream.write(b'\0')
-        write_json(sidecar / 'marker.json', root_marker(root))
+        write_json(sidecar / 'marker.json', {**root_marker(root), 'mods': '/'.join(parts)})
     except (OSError, KeyboardInterrupt):
         (sidecar / 'lock').unlink(missing_ok=True)
         sidecar.rmdir()
-        if created_mods:
-            mods.rmdir()
+        for path in reversed(created):
+            path.rmdir()
         raise
-    return {'action': 'initialized', 'root': str(root)}
+    return {'action': 'initialized', 'root': str(root), 'mods': str(path)}
 
 
 @contextmanager
@@ -321,10 +339,9 @@ def transact(folder, target, before, after, files, transaction, device):
             raise Invalid(f'Operation interrupted and the prior deployment was restored: {error}') from error
 
 
-def operate(args, root, sidecar):
+def operate(args, root, sidecar, parts):
     device = directory(root).st_dev
-    mods = child(root, 'mods')
-    directory(mods, device=device)
+    mods = mods_path(root, parts, device)
     target = child(mods, args.mod)
     folder = child(sidecar, args.mod)
     folder_exists = directory(folder, required=False, device=device) is not None
@@ -375,14 +392,16 @@ def operate(args, root, sidecar):
 def run(args):
     root = checked_path(args.test_root, is_dir=True)
     if args.command == 'init':
-        return init(root, args.confirm_isolated_test_root)
+        return init(root, args.confirm_isolated_test_root, args.mods_dir)
     portable_name(args.mod)
     sidecar = child(root, STATE_DIR)
     directory(sidecar, device=directory(root).st_dev)
-    if read_json(sidecar / 'marker.json') != root_marker(root):
+    marker = read_json(sidecar / 'marker.json')
+    mods = marker.pop('mods', None) if isinstance(marker, dict) else None
+    if marker != root_marker(root) or not isinstance(mods, str):
         raise Invalid(f'Test-root marker is invalid or belongs to another directory: {root}')
     with locked(sidecar / 'lock'):
-        return operate(args, root, sidecar)
+        return operate(args, root, sidecar, mods_parts(mods))
 
 
 class Parser(argparse.ArgumentParser):
@@ -401,6 +420,8 @@ def main(argv=None):
         command.add_argument('--test-root', type=Path, required=True)
         if name == 'init':
             command.add_argument('--confirm-isolated-test-root', action='store_true')
+            command.add_argument('--mods-dir', default='mods', help='Relative mods path, recorded for later commands. '
+                                 'On macOS use SlayTheSpire2.app/Contents/MacOS/mods')
         else:
             command.add_argument('--mod', required=True)
         if name == 'deploy':

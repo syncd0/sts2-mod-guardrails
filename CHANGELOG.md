@@ -2,9 +2,9 @@
 
 ## v0.2.0 — 2026-12-21
 
-这一版让「没查出问题」和「没能力查」分得清：检查、安装、预检遇到看不懂或没装上的情况时会报出来。另外加了本机实机检查流程。从 v0.1.0 升级前，先看「升级后可能要改的地方」。
+这一版让「没查出问题」和「没能力查」分得清：检查、安装、预检遇到看不懂或没装上的情况时会报出来。另外加了本机实机检查流程，以及一套给 AI agent 用的本地工具。从 v0.1.0 升级前，先看「升级后可能要改的地方」。
 
-This version separates "found nothing wrong" from "could not check": the checker, the patch installer and the preflight now report what they cannot read or what did not install. It also adds a local real-game testing workflow. Upgrading from v0.1.0? Read "May need changes on your side" first.
+This version separates "found nothing wrong" from "could not check": the checker, the patch installer and the preflight now report what they cannot read or what did not install. It also adds a local real-game testing workflow and a set of local tools for AI agents. Upgrading from v0.1.0? Read "May need changes on your side" first.
 
 ### 中文
 
@@ -13,6 +13,14 @@ This version separates "found nothing wrong" from "could not check": the checker
 - 新增子代理定义模板 `templates/claude-agents/sts2-tester.md`（只给 STS2MCP 和只读工具）和 STS2MCP 的 MCP 配置示例 `templates/sts2mcp.mcp.json`。
 - 新增 `tools/sts2_preflight.py`：开测前检查部署的 DLL 是否为刚编译的版本、游戏里跑的是不是这一版（比对 `Guardrails.Init` 写进日志的构建标识）、STS2MCP 是否可连且与日志一致、模组是否加载。没有证据的项目标「未验证」，不算通过。
 - `sts2mcp-tester` skill 增加「作为子代理运行时」一节和固定的结果格式。
+
+**给 AI agent 的本地工具**
+- 新增 MCP 服务 `tools/mcp/server.py`，可接入 Codex 和 Claude Code。默认只读，构建、测试和部署要在启动参数里分别打开。
+- 新增 API 查询 `tools/api`：用 SDK 自带的 Roslyn 查本地游戏和框架程序集里的类型、重载、可重写成员，以及某个符号在模组源码里的引用。
+- 新增 `tools/agent.py`：用 JSON 输出项目上下文、检查结果、影响分析和运行时观测。
+- 新增 `tools/deploy.py`：部署到专用的测试副本，带校验、回滚和中断恢复。macOS 用 `--mods-dir` 指定应用包里的 mods 目录。
+- `gamelog.py diagnose` 把错误和堆栈归并成 JSON，并给出排查方向。
+- 设环境变量 `STS2_GUARDRAILS_OBSERVE=1` 后，C# 源码会把补丁、功能和重置结果写成日志事件，供 `agent.py observe` 读取。默认关闭。
 
 **升级后可能要改的地方**
 - 配置里写错的规则级别、规则名和键名现在是错误（退出码 2）。以前 `"warning"` 这样的级别在 JSON 和 MSBuild 输出里会被当成通过。
@@ -47,6 +55,7 @@ This version separates "found nothing wrong" from "could not check": the checker
 **已知局限**
 - C# 部分只经过编译和替身接口的测试，**没有在真实游戏里运行过**；`sts2-verify` 流程也还没有在真实游戏上走过一遍。
 - 预检判断「游戏里跑的是哪一版」依赖 `Guardrails.Init` 写的日志。没用这套源码的模组，这一项只会显示「未验证」。
+- 给 agent 的工具同样没有在真实游戏里验证过，包括 macOS 应用包里的部署位置和运行时观测日志的实际格式。
 - 静态检查仍不是完整的 C# 解析，见 README「已知局限」。
 
 ### English
@@ -56,6 +65,14 @@ This version separates "found nothing wrong" from "could not check": the checker
 - New subagent template `templates/claude-agents/sts2-tester.md` (STS2MCP and read-only tools only) and example MCP config `templates/sts2mcp.mcp.json`.
 - New `tools/sts2_preflight.py`: checks that the deployed DLL is the one just built, that this build is the one running (by the build ID `Guardrails.Init` writes to the log), that STS2MCP is reachable and matches the log, and that the mod loaded. Anything without evidence is reported as unverified, not as a pass.
 - `sts2mcp-tester` gains a "running as a subagent" section with a fixed result format.
+
+**Local tools for AI agents**
+- New MCP server `tools/mcp/server.py` for Codex and Claude Code. Read-only by default; building, testing and deploying each need a startup option.
+- New API queries in `tools/api`: use the SDK's own Roslyn to look up types, overloads and overridable members in local game and framework assemblies, and references to a symbol in the mod's source.
+- New `tools/agent.py`: project context, check results, impact analysis and runtime observations as JSON.
+- New `tools/deploy.py`: deploys to a dedicated test copy with verification, rollback and recovery. On macOS `--mods-dir` points to the mods folder inside the app bundle.
+- `gamelog.py diagnose` groups errors and stack traces into JSON with hints on where to look.
+- With `STS2_GUARDRAILS_OBSERVE=1` the C# source logs patch, feature and reset results as events for `agent.py observe`. Off by default.
 
 **May need changes on your side**
 - Invalid rule levels, rule names and config keys are now errors (exit code 2). A level such as `"warning"` used to pass in JSON and MSBuild output.
@@ -90,6 +107,7 @@ This version separates "found nothing wrong" from "could not check": the checker
 **Known limitations**
 - The C# code has only been compiled and tested against stub interfaces; it **has not run in the real game**. The `sts2-verify` workflow has not been exercised against the real game either.
 - Knowing which build is running depends on the log line written by `Guardrails.Init`. Mods that do not use this source only get "unverified" for that item.
+- The agent tools have not been verified in the real game either, including the deployment location inside the macOS app bundle and the actual format of the observation log lines.
 - The checker is still not a full C# parser; see "Known limitations" in the README.
 
 ## v0.1.0 — 2026-12-19

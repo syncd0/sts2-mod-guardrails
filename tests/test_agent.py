@@ -37,8 +37,8 @@ class AgentTests(unittest.TestCase):
                                '--strict', '--json', '--config', cfg], cwd=ROOT, capture_output=True)
         self.assertEqual(proc.returncode, 1)
         self.assertGreater(actual['counts']['error'], 0)
-        for d in actual['diagnostics']:
-            self.assertTrue(d.pop('guidance'))
+        self.assertEqual(set(actual['guidance']), {d['rule'] for d in actual['diagnostics']})
+        self.assertFalse(actual['truncated'])
         self.assertEqual(actual['diagnostics'], json.loads(proc.stdout)['findings'])
 
     def test_invalid_input_is_json(self):
@@ -67,6 +67,44 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.observe(lines + ['[guardrails-build] Asm ' + BUILD], code=1)['status'],
                          'unobserved')
 
+    def test_other_lines_do_not_break_the_reading(self):
+        lines = self.events(('installed', True))
+        noise = ['INFO [guardrails-event] hello', 'INFO [guardrails-event] {"mod":"B","v":2', '[guardrails-event] []']
+        result = self.observe(noise + lines + noise + ['INFO next'])['result']
+        self.assertEqual(result['unreadable_lines'], 6)
+        # 游戏还在写的末行，以及行尾的颜色控制符
+        self.assertFalse(self.observe(lines + ['[guardrails-event] {"mod":"A","se'])['result']['issues'])
+        self.assertFalse(self.observe([x + '\x1b[0m' for x in lines])['result']['issues'])
+
+    def test_output_is_readable_and_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'a.cs').write_text(''.join(
+                f'class P{i} {{ async void Postfix() {{ }} static int _v{i}; }}\n' for i in range(150)), encoding='utf-8')
+            cfg = Path(folder, 'guardrails.json')
+            cfg.write_text('{"framework":"harmony","source":".","localization":null}', encoding='utf-8')
+            proc = subprocess.run([sys.executable, '-I', 'tools/agent.py', 'check', '--config', str(cfg)],
+                                  cwd=ROOT, capture_output=True)
+        text = proc.stdout.decode('utf-8')
+        result = json.loads(text)['result']
+        self.assertNotIn('\\u', text)
+        self.assertGreater(sum(result['counts'].values()), 100)
+        self.assertEqual((len(result['diagnostics']), result['truncated']), (100, True))
+        self.assertEqual(sum(d['level'] == 'error' for d in result['diagnostics']), min(100, result['counts']['error']))
+
+    def test_project_global_usings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'a.cs').write_text('class A { }\n', encoding='utf-8')
+            Path(folder, 'Mod.csproj').write_text(
+                '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>'
+                '<ItemGroup><Using Include="Godot" /><Using Include="System.Math" Static="true" /></ItemGroup></Project>',
+                encoding='utf-8')
+            cfg = Path(folder, 'guardrails.json')
+            cfg.write_text('{"framework":"harmony","source":".","localization":null}', encoding='utf-8')
+            usings = self.run_cli('context', '--config', str(cfg))['result']['global_usings']
+        self.assertIn('System.Threading.Tasks', usings)
+        self.assertIn('Godot', usings)
+        self.assertNotIn('System.Math', usings)
+
     def test_no_false_passes(self):
         self.assertEqual(self.observe([], code=1)['status'], 'unobserved')
         self.assertEqual(self.observe(self.events(), code=1)['status'], 'findings')
@@ -74,7 +112,7 @@ class AgentTests(unittest.TestCase):
         self.observe(lines, '--require-reset', code=1)
         self.observe(lines, '--build', str(uuid.uuid4()), code=1)
         self.observe(lines + [lines[-1]], code=2)
-        self.observe(lines + ['[guardrails-event] {'], code=2)
+        self.observe(lines + ['[guardrails-event] {"mod":"A", broken', 'INFO next'], code=2)
         failed = self.events(('patch', False), ('feature', False), ('installed', True), ('reset', False))
         result = self.observe(failed, code=1)['result']
         self.assertEqual(len(result['issues']), 3)

@@ -138,6 +138,35 @@ class ApiQueries(unittest.TestCase):
                        status="invalid_source", code=2)
             self.query("game", "impact", "RelicModel", status="usage", code=2)
 
+    def test_impact_matches_what_a_real_project_compiles_against(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "mod.cs"
+            path.write_text(
+                "using MegaCrit.Sts2.Core.Models.Enchantments;\n"
+                "class Probe {\n"
+                "    STS2RitsuLib.Settings.ModSettingsText? text;\n"  # 在 RitsuLib 的附属程序集里
+                "    Swift? swift;\n"                                  # 运行时实现程序集里有同名的内部命名空间
+                "    List<int> list = new();\n"
+                "}\n", encoding="utf-8")
+            scope = ("impact", "Probe", "list", "--source", str(path))
+            result = self.query("ritsulib", *scope, "--using", "System.Collections.Generic")
+            self.assertEqual(result["errorTotal"], 0)
+            result = self.query("ritsulib", *scope, status="incomplete_compilation", code=2)
+            self.assertEqual([d["id"] for d in result["diagnostics"]], ["CS0246"])
+
+    def test_impact_output_is_bounded_but_lists_every_file(self):
+        with TemporaryDirectory() as root:
+            args = []
+            for name in ("a", "b"):
+                path = Path(root) / f"{name}.cs"
+                path.write_text(f"class {name}1 {{ void M() {{ " + "Owner.Run(); " * 80 + "} }\n", encoding="utf-8")
+                args += ["--source", str(path)]
+            path = Path(root) / "o.cs"
+            path.write_text("class Owner { public static void Run() { } }\n", encoding="utf-8")
+            result = self.query("game", "impact", "Owner", "Run", *args, "--source", str(path))
+            self.assertEqual((result["total"], len(result["references"])), (160, 100))
+            self.assertEqual([(Path(f["path"]).name, f["count"]) for f in result["files"]], [("a.cs", 80), ("b.cs", 80)])
+
     def test_impact_uses_the_framework_with_the_sample_linked_sources(self):
         root = DLL.parents[5]
         files = [root / "sample-baselib/SampleBaseLibMod.cs",

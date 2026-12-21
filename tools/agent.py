@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -17,9 +18,32 @@ import guardrails as gr
 from observe import observe
 
 
+MAX_DIAGNOSTICS = 100
+# What the SDK adds for <ImplicitUsings>enable</ImplicitUsings>.
+IMPLICIT_USINGS = ['System', 'System.Collections.Generic', 'System.IO', 'System.Linq', 'System.Net.Http',
+                   'System.Threading', 'System.Threading.Tasks']
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError(message)
+
+
+def global_usings(checker):
+    """Namespaces the project files import everywhere. Read as text, without evaluating MSBuild."""
+    found = []
+    files = [*checker.root.glob('*.csproj'), *checker.root.glob('*/*.csproj'), checker.root / 'Directory.Build.props']
+    for path in sorted(files):
+        if not path.is_file() or set(path.relative_to(checker.root).parts) & set(checker.cfg['exclude']):
+            continue
+        text = re.sub(r'<!--.*?-->', '', path.read_text(encoding='utf-8-sig', errors='replace'), flags=re.S)
+        if re.search(r'<ImplicitUsings>\s*(?:enable|true)\s*<', text, re.I):
+            found += IMPLICIT_USINGS
+        for item in re.findall(r'<Using\s[^>]*>', text):
+            name = re.search(r'\bInclude\s*=\s*"([\w.]+)"', item)
+            if name and not re.search(r'\b(?:Static|Alias)\s*=', item):
+                found.append(name[1])
+    return list(dict.fromkeys(found))
 
 
 def context(checker):
@@ -41,7 +65,7 @@ def context(checker):
             missing[var] = absent
     return {
         'framework': framework, 'config_dir': str(checker.base), 'source_root': str(checker.root),
-        'sources': [s.path for s in checker.sources], 'exclude': cfg['exclude'],
+        'sources': [s.path for s in checker.sources], 'global_usings': global_usings(checker), 'exclude': cfg['exclude'],
         'manifest': {'path': str(manifest), 'exists': saved is not None,
                      'model_count': len(saved['models']) if saved else None},
         'disabled_rules': [rule for rule in gr.RULES if gr.level_of(cfg, rule) == 'off'],
@@ -58,10 +82,14 @@ def check(checker, args):
     checker.run(args.against)
     counts = {level: sum(f.level == level for f in checker.findings) for level in ('error', 'warn')}
     failed = bool(counts['error'] or (args.strict and counts['warn']))
+    shown = checker.findings
+    if len(shown) > MAX_DIAGNOSTICS:  # Keep errors when there is no room for everything.
+        shown = sorted(shown, key=lambda f: f.level != 'error')[:MAX_DIAGNOSTICS]
     return ('findings' if failed else 'ok', {
         'framework': checker.cfg['framework'], 'source_root': str(checker.root),
         'strict': args.strict, 'counts': counts, 'notes': checker.notes,
-        'diagnostics': [dict(vars(f), guidance=gr.RULES[f.rule][1]) for f in checker.findings],
+        'guidance': {rule: gr.RULES[rule][1] for rule in sorted({f.rule for f in shown})},
+        'diagnostics': [dict(vars(f)) for f in shown], 'truncated': len(shown) < len(checker.findings),
     }, int(failed))
 
 
@@ -79,12 +107,17 @@ def impact(checker, args):
     for option in ('reference', 'define'):
         for value in getattr(args, option):
             command.extend(['--' + option, value])
+    for name in global_usings(checker):
+        command.extend(['--using', name])
     proc = subprocess.run(command, input=json.dumps(sources), capture_output=True, encoding='utf-8', errors='replace')
     try:
         data = json.loads(proc.stdout)
         if data['schema'] != 1 or proc.returncode not in (0, 1, 2):
             raise ValueError()
-        return data['status'], {'inputs': data['inputs'], 'analysis': data['result']}, proc.returncode
+        # context already lists the sources. Repeating hundreds of paths here buries the answer.
+        inputs = [item for item in data['inputs'] if 'source' not in item]
+        return data['status'], {'inputs': inputs, 'source_count': len(data['inputs']) - len(inputs),
+                                'analysis': data['result']}, proc.returncode
     except (ValueError, KeyError, TypeError):
         raise ValueError('API query failed: ' + proc.stderr[:1000]) from None
 
@@ -124,5 +157,7 @@ if __name__ == '__main__':
         status, result, code = run()
     except (OSError, ValueError, gr.ConfigError, RecursionError) as exc:
         status, result, code = 'invalid_input', {'error': str(exc)}, 2
-    print(json.dumps({'schema': 1, 'status': status, 'result': result}))
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    print(json.dumps({'schema': 1, 'status': status, 'result': result}, ensure_ascii=False))
     sys.exit(code)

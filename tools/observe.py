@@ -10,10 +10,19 @@ from gamelog import redact
 MARKER = '[guardrails-event] '
 
 
+def names_mod(text, mod):
+    match = re.search(r'"mod"\s*:\s*("(?:[^"\\]|\\.)*")', text)
+    try:
+        return bool(match) and json.loads(match[1]) == mod
+    except ValueError:
+        return False
+
+
 def observe(args):
     expected = str(uuid.UUID(args.build)) if args.build else None
     session = None
     last_build = {}
+    unreadable = 0
     with args.log.open(encoding='utf-8-sig', errors='replace') as stream:
         for line, raw in enumerate(stream, 1):
             if '[guardrails-build] ' in raw:
@@ -22,12 +31,21 @@ def observe(args):
                     last_build[match[1]] = line
             if MARKER not in raw:
                 continue
+            text = raw.partition(MARKER)[2]
             try:
-                event = json.loads(raw.partition(MARKER)[2])
+                # Loggers may append color codes after the object.
+                event, _ = json.JSONDecoder().raw_decode(text)
             except ValueError:
-                raise ValueError(f'Malformed event at line {line}') from None
+                event = None
             if not isinstance(event, dict) or not isinstance(event.get('mod'), str):
-                raise ValueError(f'Invalid event at line {line}')
+                if not raw.endswith('\n'):
+                    break  # The game is still writing the last line.
+                # Another mod's broken output must not hide this mod's events. A lost event of
+                # this mod also shows up as a gap in the sequence numbers.
+                if names_mod(text, args.mod):
+                    raise ValueError(f'Malformed event at line {line}')
+                unreadable += 1
+                continue
             if event['mod'] != args.mod:
                 continue
             kind = event.get('kind')
@@ -61,7 +79,8 @@ def observe(args):
                 result['resets'] += 1
                 result['reset_failures'] += int(not event['ok'])
     if session is None:
-        return 'unobserved', {'mod': args.mod}, 1
+        return 'unobserved', {'mod': args.mod, 'unreadable_lines': unreadable}, 1
+    result['unreadable_lines'] = unreadable
     if last_build.get(assembly, 0) > result['start_line']:
         return 'unobserved', {'mod': args.mod, 'reason': 'newer_initialization'}, 1
     if expected and result['build'] != expected:

@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 const string usage = """
     api <game|baselib|ritsulib> <search|describe|overrides> TYPE [MEMBER]
-    api <game|baselib|ritsulib> impact TYPE [MEMBER] (--source FILE ... | --sources-json -) [--reference DLL ...] [--define SYMBOL ...]
+    api <game|baselib|ritsulib> impact TYPE [MEMBER] (--source FILE ... | --sources-json -) [--reference DLL ...] [--define SYMBOL ...] [--using NAMESPACE ...]
     """;
 var inputs = new List<object>();
 int Reply(string status, object result, int code = 0)
@@ -41,17 +41,31 @@ try
 
     Add("STS2_REF_DIR", "sts2", "0Harmony", "GodotSharp");
     if (args[0] == "baselib") Add("BASELIB_DIR", "BaseLib");
-    if (args[0] == "ritsulib") Add("RITSULIB_DIR", "STS2-RitsuLib", "STS2-RitsuLib.Runtime", "STS2-RitsuLib.Shared");
+    if (args[0] == "ritsulib")
+    {
+        Add("RITSULIB_DIR", "STS2-RitsuLib", "STS2-RitsuLib.Runtime", "STS2-RitsuLib.Shared");
+        // The main assembly forwards types to the other modules (Settings, Ui), so load whatever is there.
+        files.AddRange(Directory.GetFiles(Path.GetDirectoryName(files[^1])!, "STS2-RitsuLib.*.dll")
+            .Order(StringComparer.Ordinal).Except(files).ToArray());
+    }
 
     // Read metadata only. Never load the game or run a mod's MSBuild targets.
     var refs = files.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
     var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+    // Prefer the reference assemblies a real build uses. The runtime's own assemblies expose extra internal
+    // namespaces (such as Swift) that clash with game types. Some SDK packages do not include the pack.
+    var packs = Path.Combine(runtime, "..", "..", "..", "packs", "Microsoft.NETCore.App.Ref");
+    var pack = !Directory.Exists(packs) ? null : Directory.GetDirectories(packs, $"{Environment.Version.Major}.*")
+        .Select(dir => Path.Combine(dir, "ref", $"net{Environment.Version.Major}.0"))
+        .Where(Directory.Exists).Order(StringComparer.Ordinal).LastOrDefault();
     // Windows also ships native System.*.dll files here. Only use managed
     // assemblies selected by the host, scoped to the shared runtime directory.
     if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not string platform)
         return Reply("invalid_reference", "No runtime assembly list available", 2);
     var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    var system = platform.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+    var system = pack is not null
+        ? Directory.GetFiles(pack, "*.dll").Select(path => MetadataReference.CreateFromFile(path))
+        : platform.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
         .Where(path => comparer.Equals(Path.GetDirectoryName(path), runtime)
             && Path.GetFileName(path).StartsWith("System.", StringComparison.Ordinal))
         .Distinct(comparer)
@@ -59,7 +73,7 @@ try
     PortableExecutableReference[] extra = impact is null ? [] : impact.ExtraReferences
         .Select(Path.GetFullPath).Distinct().Where(path => !files.Contains(path))
         .Select(path => MetadataReference.CreateFromFile(path)).ToArray();
-    if (impact is not null)
+    if (impact is not null && pack is null)
     {
         var additionalSystem = new[] { "mscorlib.dll", "netstandard.dll", "Microsoft.CSharp.dll" }
             .Select(name => Path.Combine(runtime, name)).Where(File.Exists)

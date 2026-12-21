@@ -7,6 +7,8 @@ internal sealed class ImpactQuery
 {
     private readonly List<string> sources = [];
     private readonly List<string> defines = [];
+    private readonly List<string> usings = [];
+    private const int MaxReferences = 100, MaxCandidates = 40;
     public List<string> ExtraReferences { get; } = [];
     public string? Member { get; private set; }
 
@@ -42,6 +44,9 @@ internal sealed class ImpactQuery
                 case "--define" when SyntaxFacts.IsValidIdentifier(value):
                     query.defines.Add(value);
                     break;
+                case "--using" when value.Split('.').All(SyntaxFacts.IsValidIdentifier):
+                    query.usings.Add(value);
+                    break;
                 case "--reference" when Path.GetExtension(value).Equals(".dll", StringComparison.OrdinalIgnoreCase):
                     query.ExtraReferences.Add(value);
                     break;
@@ -65,6 +70,12 @@ internal sealed class ImpactQuery
             inputs.Add(new { source = path });
         }
         foreach (var define in symbols) inputs.Add(new { define });
+        if (usings.Count > 0)
+        {
+            var names = usings.Distinct(StringComparer.Ordinal).ToArray();
+            trees.Add(CSharpSyntaxTree.ParseText(string.Concat(names.Select(n => $"global using {n};\n")), options, "<global usings>"));
+            foreach (var name in names) inputs.Add(new { globalUsing = name });
+        }
         return compilation.AddSyntaxTrees(trees);
     }
 
@@ -133,9 +144,12 @@ internal sealed class ImpactQuery
         {
             symbol = Describe(target),
             total = references.Count,
-            references = Ordered(references),
+            // Complete even when the list below is cut, so no file with a caller is missed.
+            files = references.GroupBy(o => o.location.path).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new { path = g.Key, count = g.Count() }),
+            references = Ordered(references).Take(MaxReferences),
             candidateTotal = candidates.Count,
-            candidates = Ordered(candidates),
+            candidates = Ordered(candidates).Take(MaxCandidates),
             errorTotal = errors.Length,
             diagnostics = errors.Take(50).Select(d => new
             {

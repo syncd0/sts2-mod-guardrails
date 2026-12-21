@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from typing import Any, Literal
@@ -24,17 +25,34 @@ def error(message: str) -> dict:
     return {'schema': 1, 'status': 'tool_error', 'result': {'error': message}}
 
 
-def run(command, cwd, mode='json'):
+def stop_tree(proc):
+    # Grandchildren (dotnet, MSBuild) hold the output pipes. Killing only the direct child would leave
+    # them running, and on Windows the caller would wait for those pipes without a limit.
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
     try:
-        proc = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=300 if mode == 'build' else 120)
+        proc.communicate(timeout=5)
     except subprocess.TimeoutExpired:
-        return error('Timed out. Check the previous operation before retrying.')
+        pass
+
+
+def run(command, cwd, mode='json', timeout=None):
+    timeout = timeout or (300 if mode == 'build' else 120)
+    try:
+        proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, start_new_session=os.name != 'nt')
     except OSError as exc:
         return error(str(exc))
-    output = proc.stdout.decode('utf-8', errors='replace').strip()
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stop_tree(proc)
+        return error(f'Stopped after {timeout} seconds. Check files on disk before retrying.')
+    output = stdout.decode('utf-8', errors='replace').strip()
     if mode == 'build':
-        log = output + '\n' + proc.stderr.decode('utf-8', errors='replace')
+        log = output + '\n' + stderr.decode('utf-8', errors='replace')
         return {'schema': 1, 'status': 'ok' if not proc.returncode else 'failed',
                 'result': {'exit_code': proc.returncode, 'tail': log[-12000:], 'truncated': len(log) > 12000}}
     if mode == 'mark' and proc.returncode == 0:
@@ -46,7 +64,7 @@ def run(command, cwd, mode='json'):
             return data
     except ValueError:
         pass
-    return error(proc.stderr.decode('utf-8', errors='replace')[-1500:] or
+    return error(stderr.decode('utf-8', errors='replace')[-1500:] or
                  f'Unexpected CLI output (exit {proc.returncode}). Check the SDK and API build.')
 
 

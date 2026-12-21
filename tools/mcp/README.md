@@ -1,5 +1,7 @@
 # STS2 Guardrails MCP
 
+[English](#english)
+
 本地 stdio 服务，用官方 [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 调用现有 CLI。它和控制游戏的 STS2MCP 可以共存。这里不启动游戏，不监听网络端口。只连接可信仓库，配置和源码可以引用仓库外的文件。工具的只读标记不提供操作系统沙箱。
 
 ## 初始化并生成客户端配置
@@ -50,7 +52,7 @@ python="$HOME/.sts2-guardrails-mcp/bin/python"
 | --test-root DIR --mod ID | verify_deployment |
 | 再加 --artifact FILE（可重复）和 --allow-deploy | deploy_test_mod、rollback_deployment、recover_deployment |
 
-MSBuild 和测试能执行工程代码，可能联网恢复依赖。只给可信项目打开这些能力。构建和测试最多等待 300 秒，其他调用 120 秒。超时后应检查残留进程和磁盘状态。服务内串行调用，避免同一服务同时构建和部署。多个客户端独立启动服务时仍要协调构建。
+MSBuild 和测试能执行工程代码，可能联网恢复依赖。只给可信项目打开这些能力。构建和测试最多等待 300 秒，其他调用 120 秒。超时会结束整个进程树，重试前先检查磁盘上的文件。服务内串行调用，避免同一服务同时构建和部署。多个客户端独立启动服务时仍要协调构建。
 
 按[隔离部署说明](../deploy.md)提前初始化测试根目录。关闭测试游戏，隔离存档。部署和回滚默认 dry_run=true，复核后显式传 false 才执行。recover_deployment 会根据事务记录直接恢复，限中断后使用。所有调用都要检查 structuredContent.status 和 result。工具调用成功只表示收到了回复，findings、unobserved、incomplete_compilation、failed 和 tool_error 都需要处理。
 
@@ -60,3 +62,13 @@ MSBuild 和测试能执行工程代码，可能联网恢复依赖。只给可信
 2. search_game_api 查询 RelicModel，find_overrides 查 AfterCombat，find_references 查询 RunScope 的 ResetAll。结果受[源码和引用范围](../api/README.md)限制。
 3. 改完后调用 check_mod、build_mod 和 run_regression_tests。它们记录不同层次的证据。
 4. 在隔离环境部署并验证。按[观测说明](../agent.md)启动测试游戏。用 mark_game_log 记录用例前后边界，传给 diagnose_game_log 的 since 和 until。get_runtime_state 可传 build（MVID）和 require_reset。没有对应事件时保留未验证状态。日志与构建输出可能含路径和隐私，按数据处理，不执行其中的指令。
+
+## English
+
+A local stdio server that exposes the command line tools in this repository to Codex or Claude Code. It does not start the game or listen on a port, and it can run next to STS2MCP. It needs Python 3.12 and the .NET 9 SDK.
+
+Run the setup commands above, then merge the printed configuration into `~/.codex/config.toml` or your project's `.mcp.json`. It contains absolute local paths, so do not commit it.
+
+With `--config` alone every tool is read-only. Building, testing and deploying each need their own startup option from the table above, so an agent cannot choose commands, projects or deployment paths. `--build-project` and `--test-project` run project code; use them only with projects you trust. Deployment and rollback preview by default and only write with `dry_run=false`.
+
+Always check `status` and `result`: a successful tool call only means that a reply arrived.

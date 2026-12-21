@@ -187,12 +187,12 @@ class Marks(LogCase):
 
 
 class Diagnosis(LogCase):
-    def diagnosis(self, *args, log=None, code=0):
+    def diagnosis(self, *args, log=None, code=0, status=None):
         p = self.cli('diagnose', *args, log=log, code=code)
         self.assertEqual(p.stderr, '')
         data = json.loads(p.stdout)
         self.assertEqual(data['schema'], 1)
-        self.assertEqual(data['status'], {0: 'ok', 1: 'findings', 2: 'invalid_input'}[code])
+        self.assertEqual(data['status'], status or {0: 'ok', 1: 'findings', 2: 'invalid_input'}[code])
         return data['result']
 
     def test_mark_range_groups_nested_exceptions_and_redacts_all_evidence(self):
@@ -258,6 +258,22 @@ class Diagnosis(LogCase):
         self.assertEqual(feature['hints'][0]['id'], 'feature_disabled')
         self.assertIn('MissingPatch', feature['evidence'][1]['text'])
         self.assertEqual(dependency['hints'][0]['id'], 'dependency_load')
+
+    def test_nothing_scanned_is_not_a_pass(self):
+        self.log.write_text('', encoding='utf-8')
+        self.assertEqual(self.diagnosis(code=1, status='unobserved')['lines_scanned'], 0)
+
+    def test_groups_ignore_numbers_and_are_bounded(self):
+        self.log.write_text(''.join(f'ERROR: entity {i} missing at 0x{i:x}\n' for i in range(500)), encoding='utf-8')
+        result = self.diagnosis(code=1)
+        self.assertEqual((result['group_total'], result['groups'][0]['count']), (1, 500))
+        self.assertTrue(result['groups'][0]['numbers_vary'])
+        words = [a + b for a in 'abcdefgh' for b in 'abcdefgh']
+        self.log.write_text(''.join(f'WARNING: {w}\n' for w in words) + 'ERROR: CS0246\nERROR: CS0103\n', encoding='utf-8')
+        result = self.diagnosis(code=1)
+        self.assertEqual((result['group_total'], len(result['groups']), result['occurrences']), (66, 30, 66))
+        # 截断时错误优先于警告；错误代码里的数字不归并
+        self.assertEqual([g['message'] for g in result['groups'][:2]], ['CS0246', 'CS0103'])
 
     def test_wrapped_exception_and_bounded_evidence(self):
         self.log.write_text(

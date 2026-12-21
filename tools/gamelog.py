@@ -67,6 +67,9 @@ _GODOT_FRAME = re.compile(r"^\s*(?:at:\s*|\[\d+\]\s*)(?P<symbol>.+?)\s*\((?P<fil
 _FRAME_ADDRESS = re.compile(r"\s+\[0x[\da-f]+\]$", re.IGNORECASE)
 _MAX_EVIDENCE_LINES = 16
 _MAX_EVIDENCE_CHARS = 500
+_MAX_GROUPS = 30
+# 归并时当作相同的部分：GUID、十六进制、独立的数字。CS0246 这类代码里的数字要保留。
+_VARYING = re.compile(r"\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b0x[\da-f]+\b|(?<![\w.])\d+(?:\.\d+)*(?![A-Za-z_])", re.IGNORECASE)
 
 _HINTS = (
     ("dependency_load", r"\b(?:ReflectionTypeLoadException|FileNotFoundException|FileLoadException|"
@@ -302,16 +305,19 @@ def _groups_for(lines: Iterator[tuple[int, str]]) -> tuple[int, list[dict]]:
     def record(event: LogEvent) -> None:
         source = event.source
         location = (source["file"], source["line"]) if source else None
-        key = (event.severity, event.channel, event.message, tuple(event.exceptions), event.frame, location)
+        key = (event.severity, event.channel, _VARYING.sub("#", event.message), tuple(event.exceptions),
+               event.frame, location)
+        message = event.message[:_MAX_EVIDENCE_CHARS]
         if key not in groups:
             groups[key] = {
                 "severity": event.severity, "channel": event.channel,
-                "message": event.message[:_MAX_EVIDENCE_CHARS], "exception_types": event.exceptions,
+                "message": message, "numbers_vary": False, "exception_types": event.exceptions,
                 "count": 0, "first_log_line": event.log_line, "last_log_line": event.log_line,
                 "frame": event.frame, "source": source, "evidence": event.evidence,
                 "evidence_truncated": event.evidence_truncated,
             }
         groups[key]["count"] += 1
+        groups[key]["numbers_vary"] |= message != groups[key]["message"]
         groups[key]["last_log_line"] = event.log_line
 
     for no, raw in lines:
@@ -366,9 +372,15 @@ def _diagnose(path: Path, start: Mark | int, until: Mark | int | None) -> int:
         "until": str(until) if isinstance(until, Mark) else until,
         "lines_scanned": scanned,
         "occurrences": sum(group["count"] for group in groups),
-        "groups": groups,
+        "group_total": len(groups),
+        # 放不下时先保留错误，同级按出现顺序
+        "groups": groups if len(groups) <= _MAX_GROUPS
+        else sorted(groups, key=lambda group: group["severity"] != "error")[:_MAX_GROUPS],
     }
-    return _diagnosis_reply("findings", result, 1) if groups else _diagnosis_reply("ok", result, 0)
+    if groups:
+        return _diagnosis_reply("findings", result, 1)
+    # 一行都没扫到，说明不了没有错误
+    return _diagnosis_reply("ok", result, 0) if scanned else _diagnosis_reply("unobserved", result, 1)
 
 
 def open_log(path: Path):

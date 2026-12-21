@@ -6,7 +6,7 @@
 
 ## 中文
 
-《杀戮尖塔 2》（Slay the Spire 2）模组的工程护栏：一个静态检查脚本、几个可复用的 C# 类、两个给 AI agent 的 skill，以及一套模板。
+《杀戮尖塔 2》（Slay the Spire 2）模组的工程护栏：一个静态检查脚本、几个可复用的 C# 类、给 AI agent 的 skill 和本地工具，以及一套模板。
 支持 [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib)，也支持 [BaseLib-StS2](https://github.com/Alchyr/BaseLib-StS2) 和直接用 Harmony 的模组。
 目标是让模组在多轮迭代（尤其是 AI 辅助迭代）之后不变成「补丁修补丁、静默失效、bug 越修越多」的样子。
 
@@ -76,6 +76,7 @@ flowchart TD
 | `sample/` | RitsuLib 示例模组（Core + RitsuLib），演示上面每个类怎么用，同时用来确认这些源码能编译 |
 | `sample-baselib/` | BaseLib 示例模组（Core + Harmony） |
 | `tools/gamelog.py` | 给实机测试者：按用例截取游戏日志 `godot.log`（开始和结束各记一个标记），去掉 Steam ID 和系统用户名 |
+| `tools/agent.py`、`tools/api/`、`tools/deploy.py`、`tools/mcp/` | 给 AI agent 的本地工具：项目上下文、API 查询、影响分析、隔离部署与回滚，可接成 MCP 服务 |
 | `tools/sts2_preflight.py` | 实机测试开测前预检：部署的 DLL 是不是刚编译的那个、游戏里跑的是不是这一版、STS2MCP 是不是这个游戏的、模组有没有加载 |
 | `skills/` | 给 Claude Code 等 agent 的 skill：`sts2-mod-guardrails`、`real-game-handoff`（写交接）、`sts2mcp-tester`（用 STS2MCP 执行交接）、`sts2-verify`（本机有游戏时：冷检查后派子代理实机检查） |
 | `templates/` | `AGENTS.md`、补丁登记表、实机测试交接、检查配置（`guardrails.json` 对应 RitsuLib，`guardrails-baselib.json` 对应 BaseLib）、CI 工作流、`Sts2Guardrails.targets`（编译时自动检查）、`claude-agents/sts2-tester.md`（实机测试子代理）、`sts2mcp.mcp.json`（STS2MCP 的 MCP 配置示例） |
@@ -265,18 +266,18 @@ MIT，见 `LICENSE`。
 
 ## English
 
-[Connect Codex and Claude Code](tools/mcp/README.md) through the optional local stdio server.
-
-[Agent iteration guide](tools/agent.md) covers project context, diagnostics, symbol impact, isolated deployment, rollback and runtime observations.
-
-[Agent API queries](tools/api/README.md) use Roslyn to inspect local game and framework assemblies and return JSON signatures and override candidates.
-
-Engineering guardrails for Slay the Spire 2 mods: a static checker, reusable C# classes, two skills for AI agents, and a set of templates.
+Engineering guardrails for Slay the Spire 2 mods: a static checker, reusable C# classes, skills and local tools for AI agents, and a set of templates.
 It supports [STS2-RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib), and also [BaseLib-StS2](https://github.com/Alchyr/BaseLib-StS2) and mods that use plain Harmony.
 The goal is to keep a mod from turning into "patches fixing patches, silent failures, more bugs with every fix" after many rounds of iteration, especially AI-assisted iteration.
 
 Everything here was extracted from the rewrite of a real mod: 57 relics, multiplayer trading, backward-compatible saves, more than a dozen releases.
 On that mod the checker found 141 model classes and 66 patch classes, with 0 errors and 76 warnings (all of them known to-do items).
+
+[Connect Codex and Claude Code](tools/mcp/README.md) through the optional local stdio server.
+
+[Agent iteration guide](tools/agent.md) covers project context, diagnostics, symbol impact, isolated deployment, rollback and runtime observations.
+
+[Agent API queries](tools/api/README.md) use Roslyn to inspect local game and framework assemblies and return JSON signatures and override candidates.
 
 ### Why
 
@@ -335,6 +336,7 @@ Two rules run through the whole loop: **nothing goes to the real game until the 
 | `sample/` | RitsuLib sample mod (Core + RitsuLib) showing how to use each class; also proves the source compiles |
 | `sample-baselib/` | BaseLib sample mod (Core + Harmony) |
 | `tools/gamelog.py` | For real-game testers: cut the game's `godot.log` per test case (one mark before, one after), with Steam IDs and OS user names removed |
+| `tools/agent.py`, `tools/api/`, `tools/deploy.py`, `tools/mcp/` | Local tools for AI agents: project context, API queries, impact analysis, isolated deployment and rollback; can run as an MCP server |
 | `tools/sts2_preflight.py` | Pre-test check: is the deployed DLL the one just built, is that build the one running, does STS2MCP belong to this game, did the mod load |
 | `skills/` | Skills for Claude Code and other agents: `sts2-mod-guardrails`, `real-game-handoff` (write a handoff), `sts2mcp-tester` (run a handoff with STS2MCP), `sts2-verify` (game on this machine: cold checks, then a subagent tests in the real game) |
 | `templates/` | `AGENTS.md`, patch register, real-game handoff, checker config (`guardrails.json` for RitsuLib, `guardrails-baselib.json` for BaseLib), CI workflow, `Sts2Guardrails.targets` (check on every build), `claude-agents/sts2-tester.md` (real-game test subagent), `sts2mcp.mcp.json` (example MCP config for STS2MCP) |

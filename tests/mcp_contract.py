@@ -1,5 +1,7 @@
 """Exercise actual stdio discovery and calls with the optional MCP SDK."""
+import importlib.util
 import json
+import time
 import tomllib
 from contextlib import asynccontextmanager
 import os
@@ -105,6 +107,25 @@ class Contract(unittest.IsolatedAsyncioTestCase):
                 await self.call(session, 'recover_deployment')
                 live.write_bytes(b'changed')
                 await self.call(session, 'verify_deployment', 'findings')
+
+    def test_timeout_stops_the_whole_process_tree(self):
+        spec = importlib.util.spec_from_file_location('server', SERVER)
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        with TemporaryDirectory() as folder:
+            flag = Path(folder) / 'alive'
+            # 孙进程握着输出管道；只杀直接子进程的话，它会继续写文件，Windows 上还会一直等管道关闭
+            child = f'import time\nfor _ in range(200):\n open({str(flag)!r}, "a").write("x"); time.sleep(0.1)'
+            parent = f'import subprocess, sys; subprocess.run([sys.executable, "-c", {child!r}])'
+            start = time.monotonic()
+            result = server.run([sys.executable, '-c', parent], folder, timeout=3)
+            self.assertLess(time.monotonic() - start, 15)
+            self.assertEqual(result['status'], 'tool_error')
+            time.sleep(0.5)
+            size = flag.stat().st_size
+            self.assertGreater(size, 0)
+            time.sleep(1)
+            self.assertEqual(flag.stat().st_size, size)
 
     async def test_trusted_build_and_console_tests(self):
         async with connect('guardrails.json', '--build-project', ROOT / 'sample/Sample.csproj',

@@ -56,6 +56,21 @@ class Deployment(unittest.TestCase):
         self.assertEqual(self.cli('init', '--confirm-isolated-test-root')[0], 2)
         self.assertEqual(list(self.root.iterdir()), [existing])
 
+    def test_mods_directory_inside_the_macos_app(self):
+        inside = 'SlayTheSpire2.app/Contents/MacOS/mods'
+        self.assertEqual(self.cli('init', '--confirm-isolated-test-root', '--mods-dir', inside)[0], 0)
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual((self.root / inside / 'Mod/Mod.dll').read_bytes(), b'first')
+        self.assertEqual(self.cli('verify')[0], 0)
+        self.assertEqual(self.cli('rollback')[0], 0)
+        self.assertFalse((self.root / inside / 'Mod').exists())
+
+    def test_mods_directory_must_stay_inside_the_root(self):
+        for bad in ('../mods', '/mods', '', 'a/../../b', deploy.STATE_DIR + '/mods', 'C:/mods'):
+            with self.subTest(bad):
+                self.assertEqual(self.cli('init', '--confirm-isolated-test-root', '--mods-dir', bad)[0], 2)
+                self.assertEqual(list(self.root.iterdir()), [])
+
     def test_deploy_verify_upgrade_and_rollback(self):
         self.init_root()
         sibling = self.root / 'mods' / 'OtherMod'
