@@ -180,7 +180,7 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 
 | 规则 | 默认 | 适用框架 | 说明 |
 |---|---|---|---|
-| `source-parse` | error | 全部 | `.cs` 文件的花括号不配对，扫描结果不可信 |
+| `source-parse` | error | 全部 | `.cs` 文件的括号不配对，扫描结果不可信 |
 | `loc-parse` | error | 全部 | 本地化 JSON 解析失败或某种语言缺表 |
 | `loc-keys` | error | 全部 | 各语言同一张表的键不一致 |
 | `loc-bbcode` | error | 全部 | BBCode 标签不配对 |
@@ -203,7 +203,7 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 
 ### 已知局限
 
-- 检查脚本不是完整的 C# 解析器，只认规则需要的结构：注释、字符串和插值、命名空间、类声明（含 partial 和主构造函数）、特性。认不出来的写法会报错，不会当作没问题；`#if` / `#else` 两个分支各写一遍类声明时只看第一个分支。
+- 检查脚本不是完整的 C# 解析器，只认规则需要的结构：注释、字符串和插值、命名空间、类声明（含 partial 和主构造函数）、特性。认不出来的写法会报错，不会当作没问题；`#if` / `#else` 两个分支合在一起括号不配对时，只看第一个分支。
 - `static-state` 按文件判断：清理登记写在别的文件里时会误报。建议把 `RunScope.Register` 和字段放在同一个文件。
 - `id-manifest` 在 RitsuLib 模式下记录「命名空间.类名」，只覆盖本工程内继承链能追到 `model_roots` 的非抽象类。用 RitsuLib 自定义了 ID 的模型，改名时请另行核对。
 - BaseLib 对不实现 `ICustomModel` 的类（继承原版模型的类）会按原版条目名推导 ID，检查脚本无法还原，只能保守地按完整类名记录。
@@ -415,7 +415,7 @@ The agent writing code often has no game. The workflow here: the coding side wri
 
 | Rule | Default | Framework | Meaning |
 |---|---|---|---|
-| `source-parse` | error | all | Unbalanced braces in a `.cs` file, so the scan cannot be trusted |
+| `source-parse` | error | all | Unbalanced brackets in a `.cs` file, so the scan cannot be trusted |
 | `loc-parse` | error | all | A localization JSON fails to parse, or a language is missing a table |
 | `loc-keys` | error | all | Languages disagree on the keys of a table |
 | `loc-bbcode` | error | all | Unpaired BBCode tags |
@@ -438,7 +438,7 @@ Change the level of any rule under `rules` in `guardrails.json`: `error`, `warn`
 
 ### Known limitations
 
-- The checker is not a full C# parser. It understands only what the rules need: comments, strings and interpolation, namespaces, class declarations (including partial classes and primary constructors) and attributes. Code it cannot read is reported as an error, not treated as fine. When `#if` / `#else` branches each declare the class header, only the first branch is read.
+- The checker is not a full C# parser. It understands only what the rules need: comments, strings and interpolation, namespaces, class declarations (including partial classes and primary constructors) and attributes. Code it cannot read is reported as an error, not treated as fine. When the brackets do not match with both `#if` / `#else` branches present, only the first branch is read.
 - `static-state` works per file: if the cleanup is registered in another file, you get a false positive. Keep `RunScope.Register` in the same file as the field.
 - In RitsuLib mode `id-manifest` records `Namespace.Class` for non-abstract classes whose inheritance chain inside the project reaches one of `model_roots`. If you customized a model's ID through RitsuLib, double-check renames yourself.
 - For classes that do not implement `ICustomModel` (subclasses of vanilla models), BaseLib derives the ID from the vanilla entry; the checker cannot reproduce that and treats them conservatively by full class name.
