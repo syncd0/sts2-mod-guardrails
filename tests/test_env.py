@@ -14,6 +14,10 @@ PACKAGES = {
     'sts2.ritsulib': 'lib/net9.0/STS2-RitsuLib.dll',
     'alchyr.sts2.baselib': 'lib/net9.0/BaseLib.dll',
 }
+COMPANIONS = {
+    'lamali.sts2.reflib': ['0Harmony.dll', 'GodotSharp.dll'],
+    'sts2.ritsulib': ['STS2-RitsuLib.Runtime.dll', 'STS2-RitsuLib.Shared.dll'],
+}
 
 # 假 curl：等一会儿再从 $FAKE_NUGET 里拿对应的包；$FAKE_FAIL 匹配到的包下载失败。
 CURL = '''#!/bin/bash
@@ -49,6 +53,8 @@ class FakeDownloads:
             with zipfile.ZipFile(self.nuget / f'{pkg}.zip', 'w') as z:
                 z.writestr('readme.txt', pkg)
                 z.writestr(dll, 'new')
+                for sibling in COMPANIONS.get(pkg, []):
+                    z.writestr(Path(dll).with_name(sibling).as_posix(), 'new')
         for name in ('dotnet', 'dotnet.exe'):  # 假 SDK，不触发 SDK 下载
             exe = self.root / 'dotnet' / name
             exe.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +81,8 @@ class FetchCase(FakeDownloads):
     def assertReady(self):
         for pkg in PACKAGES:
             self.assertEqual(self.dll(pkg).read_text(), 'new')
+            for sibling in COMPANIONS.get(pkg, []):
+                self.assertEqual(self.dll(pkg).with_name(sibling).read_text(), 'new')
             self.assertEqual((self.root / 'pkgs' / f'{pkg}_1' / 'readme.txt').read_text(), pkg)
         self.assertEqual(sorted(p.name for p in (self.root / 'pkgs').iterdir()), sorted(f'{p}_1' for p in PACKAGES))
         for pkg in PACKAGES:  # 没有把第二份嵌进第一份里
@@ -121,6 +129,22 @@ class FetchCase(FakeDownloads):
         code, out = self.finish(self.start())
         self.assertEqual(code, 0, out)
         self.assertReady()
+
+    def test_missing_or_empty_companion_triggers_repair(self):
+        code, out = self.finish(self.start())
+        self.assertEqual(code, 0, out)
+        self.dll('lamali.sts2.reflib').with_name('0Harmony.dll').unlink()
+        self.dll('sts2.ritsulib').with_name('STS2-RitsuLib.Shared.dll').write_bytes(b'')
+        code, out = self.finish(self.start(FAKE_FAIL='alchyr.sts2.baselib'))
+        self.assertEqual(code, 0, out)
+        self.assertReady()
+
+    def test_primary_dll_alone_is_not_a_complete_download(self):
+        with zipfile.ZipFile(self.nuget / 'sts2.ritsulib.zip', 'w') as z:
+            z.writestr(PACKAGES['sts2.ritsulib'], 'new')
+        code, out = self.finish(self.start())
+        self.assertNotEqual(code, 0, out)
+        self.assertFalse(self.dll('sts2.ritsulib').exists())
 
     def test_failure_is_reported(self):
         for pkg in PACKAGES:
@@ -215,7 +239,8 @@ class PowerShellBuild(FakeDownloads, unittest.TestCase):
         self.project.mkdir()
         self.data = self.dir / '本地 Game' / 'data_sts2_windows_x86_64'
         self.data.mkdir(parents=True)
-        (self.data / 'sts2.dll').write_bytes(b'game')
+        for filename in ('sts2.dll', 'GodotSharp.dll', '0Harmony.dll'):
+            (self.data / filename).write_bytes(b'game')
         (self.project / 'Test.csproj').write_text('''<Project DefaultTargets="Build">
   <Target Name="Restore" />
   <Target Name="Build">
@@ -224,7 +249,9 @@ class PowerShellBuild(FakeDownloads, unittest.TestCase):
   </Target>
 </Project>''', encoding='utf-8')
 
-    def build(self, args, expected=0, **env):
+    def build(self, args, expected=0, check_only=False, **env):
+        if check_only:
+            args += ' -CheckOnly'
         script = self.dir / 'build-test.ps1'
         script.write_text(IWR + '''
 $ErrorActionPreference = 'Stop'
@@ -236,6 +263,9 @@ exit $LASTEXITCODE
                                  '-File', str(script)], env={**self.env, **env}, timeout=60,
                                 capture_output=True, text=True, encoding='utf-8', errors='replace')
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        if check_only:
+            self.assertFalse((self.project / 'received.txt').exists())
+            return result.stdout + result.stderr
         if expected == 0:
             lines = (self.project / 'received.txt').read_text(encoding='utf-8-sig').splitlines()
             return dict(line.split('=', 1) for line in lines)
@@ -279,6 +309,39 @@ exit $LASTEXITCODE
     def test_required_download_failure_stops_before_msbuild(self):
         self.build("'模组 Project' -Framework RitsuLib", expected=3, FAKE_FAIL='sts2.ritsulib')
         self.assertFalse((self.project / 'received.txt').exists())
+
+    def test_check_only_reports_all_missing_files_without_creating_cache(self):
+        out = self.build("'模组 Project' -Framework RitsuLib", expected=3, check_only=True, STS2_FETCH_SOURCES='1')
+        for name in ('0Harmony.dll', 'GodotSharp.dll', 'STS2-RitsuLib.Runtime.dll', 'STS2-RitsuLib.Shared.dll'):
+            self.assertIn(name, out)
+        self.assertNotIn('BaseLib.dll', out)
+        self.assertNoDownloads()
+        self.assertFalse(Path(self.env['STS2_TOOLS_ROOT']).exists())
+
+    def test_check_only_local_harmony_needs_no_nuget_packages(self):
+        out = self.build("'模组 Project' -Sts2Dir '本地 Game' -Framework Harmony", check_only=True)
+        self.assertIn('sts2.dll', out)
+        self.assertNoDownloads()
+
+    def test_check_only_never_repairs_or_replaces_local_game_files(self):
+        (self.data / '0Harmony.dll').unlink()
+        out = self.build("'模组 Project' -Sts2Dir '本地 Game' -Framework Harmony", expected=3, check_only=True)
+        self.assertIn('0Harmony.dll', out)
+        self.assertFalse((self.data / '0Harmony.dll').exists())
+        self.assertNoDownloads()
+
+    def test_check_only_detects_broken_warm_cache_without_repairing_it(self):
+        args = "'模组 Project' -Framework RitsuLib"
+        props = self.build(args)
+        (self.project / 'received.txt').unlink()
+        before = {p: p.read_bytes() for p in self.nuget.glob('count*')}
+        self.build(args, check_only=True)
+        dep = Path(props['ritsu']) / 'STS2-RitsuLib.Runtime.dll'
+        dep.unlink()
+        out = self.build(args, expected=3, check_only=True)
+        self.assertIn(dep.name, out)
+        self.assertFalse(dep.exists())
+        self.assertEqual(before, {p: p.read_bytes() for p in self.nuget.glob('count*')})
 
 
 if __name__ == '__main__':

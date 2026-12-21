@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- PowerShell 构建支持 `-CheckOnly`，无需下载或编译就能列出缺少的依赖。Bash 和 PowerShell 都会检查配套 DLL，正常构建时重新获取不完整的依赖包。
+- PowerShell builds support `-CheckOnly` to list missing dependencies without downloading or compiling. Both shell scripts check companion DLLs and fetch incomplete packages again during normal builds.
+
 - `check --against FILE` 可重复指定多个已发布版本的 ID 清单。配置和清单拒绝重复键，损坏的清单无法被快照覆盖。
 - Repeat `check --against FILE` to verify multiple release manifests. Duplicate keys in configs and manifests are rejected, and snapshots cannot replace malformed manifests.
 

@@ -1,6 +1,6 @@
 ﻿# 不装游戏，用引用程序集编译 STS2 模组（Windows PowerShell 5.1 / PowerShell 7 通用）。只输出错误、警告和最终结果。
 #
-# 用法：tools/build.ps1 <工程目录或 .csproj> [-Sts2Dir <游戏安装目录>] [-Framework All|RitsuLib|BaseLib|Harmony] [额外的 dotnet build 参数...]
+# 用法：tools/build.ps1 <工程目录或 .csproj> [-CheckOnly] [-Sts2Dir <游戏安装目录>] [-Framework All|RitsuLib|BaseLib|Harmony] [额外的 dotnet build 参数...]
 #
 # 注意：形如 -p:Foo=1 的额外参数会被 PowerShell 当成自己的参数名（报 ambiguous），请加引号 '-p:Foo=1'，或写在 -- 之后。
 #
@@ -14,6 +14,7 @@
 param(
 	[Parameter(Mandatory = $true, Position = 0)][string]$Target,
 	[string]$Sts2Dir,
+	[switch]$CheckOnly,
 	[ValidateSet('All', 'RitsuLib', 'BaseLib', 'Harmony')][string]$Framework = 'All',
 	[Parameter(ValueFromRemainingArguments = $true)][string[]]$Extra
 )
@@ -61,10 +62,15 @@ if ($dataDir -or $explicitDir) {
 }
 
 try {
-	. (Join-Path $PSScriptRoot 'env.ps1') -SkipRefLib:([bool]$dataDir) -ModFramework $Framework
+	if ($CheckOnly) {
+		Write-Output "[OK] $([IO.Path]::GetFileName($proj)) / $Framework"
+		& (Join-Path $PSScriptRoot 'env.ps1') -CheckOnly -GameDataDir $dataDir -ModFramework $Framework
+		exit 0
+	}
+	. (Join-Path $PSScriptRoot 'env.ps1') -GameDataDir $dataDir -ModFramework $Framework
 } catch {
 	[Console]::Error.WriteLine("$_")
-	[Console]::Error.WriteLine('build.ps1: 依赖没有下载齐，没有开始编译')
+	if (-not $CheckOnly) { [Console]::Error.WriteLine('build.ps1: 依赖没有下载齐，没有开始编译') }
 	exit 3
 }
 if (-not $dataDir) { $dataDir = $env:STS2_REF_DIR }

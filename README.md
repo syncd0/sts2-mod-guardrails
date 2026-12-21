@@ -177,6 +177,7 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 .\tools\build.ps1 .\sample\Sample.csproj -Framework RitsuLib -Sts2Dir 'D:\SteamLibrary\steamapps\common\Slay the Spire 2'
 ```
 
+- **只检查依赖**　运行 `.\tools\build.ps1 .\sample -Framework RitsuLib -CheckOnly`。可以同时传 `-Sts2Dir`。命令检查工程路径、.NET 9 SDK、游戏或 RefLib 的三个 DLL 及所选框架的配套 DLL，列出缺失或为空的文件。它不会下载、修复缓存或运行 MSBuild。返回 0 表示这些检查通过，2 表示路径或工程选择无效，3 表示缺少依赖。它不检查程序集版本兼容性或工程自身的 NuGet 依赖。
 - **选择依赖**　不传 `-Framework` 时默认 `All`，沿用原有行为。单框架项目可以指定 `RitsuLib` 或 `BaseLib`，纯 Harmony 项目选 `Harmony`，跳过这两套框架包。直接运行 `. .\tools\env.ps1` 时可用 `-ModFramework` 做同样选择。
 - **本机游戏**　依次采用显式 `-Sts2Dir`、`STS2_GAME_DIR`（游戏根目录）或 `STS2_GAME_DATA_DIR`（直接包含 `sts2.dll` 的目录）。支持相对路径、中文和空格。找到本地程序集时跳过 RefLib 下载。显式路径无效时返回 2，环境变量路径无效时警告并回退到引用包。依赖准备失败返回 3。工程自身的 NuGet 还原仍可能需要网络。
 - **在 Visual Studio / Rider 里编译时自动检查**：在模组 `.csproj` 末尾加 `<Import Project="path\to\sts2-mod-guardrails\templates\Sts2Guardrails.targets" />`。每次编译前跑一遍检查，结果进错误列表，双击跳到对应行；有错误时编译停在复制进 mods 文件夹之前。用 `-p:RunGuardrails=false` 关掉，`-p:GuardrailsStrict=true` 让警告也算失败。命令行也可以直接用 `guardrails.py check --format msbuild` 得到同样的格式。
@@ -429,6 +430,7 @@ Copy `templates/guardrails-ci.yml` into your mod repository's `.github/workflows
 .\tools\build.ps1 .\sample\Sample.csproj -Framework RitsuLib -Sts2Dir 'D:\SteamLibrary\steamapps\common\Slay the Spire 2'
 ```
 
+- **Check dependencies** with `.\tools\build.ps1 .\sample -Framework RitsuLib -CheckOnly`, optionally adding `-Sts2Dir`. This checks the project path, .NET 9 SDK, the three game or RefLib DLLs and the selected framework's companion DLLs. It lists missing or empty files without downloading, repairing caches or running MSBuild. Exit codes are 0 for success, 2 for invalid paths or project selection and 3 for missing dependencies. This does not verify assembly compatibility or the project's own NuGet dependencies.
 - **Dependencies** default to `-Framework All` for compatibility. Choose `RitsuLib` or `BaseLib` to fetch only one framework, or `Harmony` to skip both. When dot-sourcing `. .\tools\env.ps1`, use `-ModFramework` for the same selection.
 - **Local game** paths are checked in priority order, starting with `-Sts2Dir`, then `STS2_GAME_DIR` (game root), then `STS2_GAME_DATA_DIR` (directory containing `sts2.dll`). Relative paths, spaces and Unicode are supported. Local assemblies skip the RefLib download. An invalid explicit path exits with code 2. Invalid environment paths warn and fall back to RefLib. Dependency setup failures exit with code 3. The project's own NuGet restore may still need network access.
 - **Check on every build in Visual Studio / Rider**: add `<Import Project="path\to\sts2-mod-guardrails\templates\Sts2Guardrails.targets" />` at the end of your mod's `.csproj`. The checker runs before each compile, findings appear in the error list and double-clicking jumps to the line; on errors the build stops before the mod is copied into the mods folder. Turn it off with `-p:RunGuardrails=false`; make warnings fail with `-p:GuardrailsStrict=true`. On the command line, `guardrails.py check --format msbuild` produces the same format.
