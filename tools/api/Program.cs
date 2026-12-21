@@ -46,7 +46,15 @@ try
     // Read metadata only. Never load the game or run a mod's MSBuild targets.
     var refs = files.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
     var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
-    var system = Directory.EnumerateFiles(runtime, "System.*.dll")
+    // Windows also ships native System.*.dll files here. Only use managed
+    // assemblies selected by the host, scoped to the shared runtime directory.
+    if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not string platform)
+        return Reply("invalid_reference", "No runtime assembly list available", 2);
+    var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    var system = platform.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        .Where(path => comparer.Equals(Path.GetDirectoryName(path), runtime)
+            && Path.GetFileName(path).StartsWith("System.", StringComparison.Ordinal))
+        .Distinct(comparer)
         .Select(path => MetadataReference.CreateFromFile(path));
     PortableExecutableReference[] extra = impact is null ? [] : impact.ExtraReferences
         .Select(Path.GetFullPath).Distinct().Where(path => !files.Contains(path))
