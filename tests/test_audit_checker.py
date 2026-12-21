@@ -269,6 +269,20 @@ class ModelDeclarations(ModCase):
         self.assertEqual(self.rules(), ['source-parse'])
         self.snapshot(ok=False)
 
+    def test_conditional_branches_with_uneven_parentheses(self):
+        """花括号数量对得上、圆括号对不上时，也不能把后面的类读成没有命名空间。"""
+        self.make({'a.cs': 'namespace M\n{\n\tclass P { int A() => F(1,\n#if NEW\n\t\t2);\n#else\n\t\t3);\n#endif\n\t}\n'
+                           '\tpublic class Lamp : RelicModel { }\n}\n'})
+        self.assertEqual(self.rules(), [])
+        self.snapshot()
+        self.assertEqual(set(self.ids['models']), {'M.Lamp'})
+
+    def test_mismatched_parentheses_are_an_error(self):
+        for body in ('int A() => F(1;', 'int A() => 1);', 'int[] A = [1);'):
+            with self.subTest(body):
+                self.make({'a.cs': f'namespace M;\npublic class Lamp : RelicModel {{ {body} }}\n'})
+                self.assertEqual(self.rules(), ['source-parse'])
+
     def test_conditional_branches_do_not_unbalance(self):
         self.make({'a.cs': 'namespace M;\n#if A\npublic class Lamp : RelicModel {\n#else\n'
                            'public class Lamp : RelicModel, IOther {\n#endif\n}\n#region it\'s "odd\n#endregion\n'})

@@ -82,7 +82,7 @@ LEVELS = ('error', 'warn', 'off')
 
 # 规则名 → (默认级别, 一句话说明)。说明会出现在 --help 和 README 里。
 RULES = {
-    'source-parse': ('error', 'C# 文件的花括号不配对：扫描结果不可信'),
+    'source-parse': ('error', 'C# 文件的括号不配对：扫描结果不可信'),
     'loc-parse': ('error', '本地化 JSON 解析失败或某种语言缺表'),
     'loc-keys': ('error', '各语言同一张表的键不一致'),
     'loc-bbcode': ('error', 'BBCode 标签不配对'),
@@ -229,8 +229,20 @@ def lex_csharp(src: str) -> tuple[str, str]:
     return ''.join(lx.code), ''.join(lx.text)
 
 
+def well_nested(code: str) -> bool:
+    """三种括号都正确嵌套。只数花括号不够：圆括号多一个，后面的配对就全错位了。"""
+    stack = []
+    for m in re.finditer(r'[()\[\]{}]', code):
+        ch = m.group()
+        if ch in '([{':
+            stack.append(')]}'['([{'.index(ch)])
+        elif not stack or stack.pop() != ch:
+            return False
+    return not stack
+
+
 def _drop_else_branches(src: str) -> str:
-    """只留每组 #if 的第一个分支。两个分支各写了一遍类声明时，花括号会多出一个。"""
+    """只留每组 #if 的第一个分支。两个分支各写了一遍同一处代码时，括号会多出来。"""
     out, stack = [], []
     for line in src.splitlines(keepends=True):
         m = re.match(r'\s*#\s*(if|elif|else|endif)\b', line)
@@ -257,9 +269,9 @@ class Source:
     def __post_init__(self):
         self.raw_lines = self.raw.splitlines()
         self.code, self.text = lex_csharp(self.raw)
-        if self.code.count('{') != self.code.count('}'):
+        if not well_nested(self.code):
             code, text = lex_csharp(_drop_else_branches(self.raw))
-            self.balanced = code.count('{') == code.count('}')
+            self.balanced = well_nested(code)
             if self.balanced:
                 self.code, self.text = code, text
 
@@ -1020,7 +1032,7 @@ class Checker:
                               + ('（发布后重新 snapshot）' if added else ''))
 
     def parse_problems(self) -> list[Problem]:
-        return [('source-parse', '花括号不配对：这个文件的扫描结果不可信', s, 1) for s in self.sources if not s.balanced]
+        return [('source-parse', '括号不配对：这个文件的扫描结果不可信', s, 1) for s in self.sources if not s.balanced]
 
     def snapshot_blockers(self, problems: list[Problem]) -> list[str]:
         """源码里有读不准的地方时，不能把当前结果写成基线。写了 guardrails:allow 的，算作者已经知道。"""
