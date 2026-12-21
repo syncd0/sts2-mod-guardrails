@@ -2,7 +2,10 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-const string usage = "api <game|baselib|ritsulib> <search|describe|overrides> TYPE [MEMBER]";
+const string usage = """
+    api <game|baselib|ritsulib> <search|describe|overrides> TYPE [MEMBER]
+    api <game|baselib|ritsulib> impact TYPE [MEMBER] (--source FILE ... | --sources-json -) [--reference DLL ...] [--define SYMBOL ...]
+    """;
 var inputs = new List<object>();
 int Reply(string status, object result, int code = 0)
 {
@@ -10,9 +13,18 @@ int Reply(string status, object result, int code = 0)
     return code;
 }
 
-if (args.Length is < 3 or > 4 || args[0] is not ("game" or "baselib" or "ritsulib")
-    || args[1] is not ("search" or "describe" or "overrides")
-    || args.Any(string.IsNullOrWhiteSpace) || (args[1] == "search" && args.Length != 3))
+if (args.Length < 3 || args[0] is not ("game" or "baselib" or "ritsulib")
+    || args[1] is not ("search" or "describe" or "overrides" or "impact") || args.Any(string.IsNullOrWhiteSpace))
+    return Reply("usage", usage, 2);
+
+var action = args[1];
+var impact = action == "impact" ? ImpactQuery.Parse(args.AsSpan(3)) : null;
+if (action switch
+    {
+        "impact" => impact is null,
+        "search" => args.Length != 3,
+        _ => args.Length > 4
+    })
     return Reply("usage", usage, 2);
 
 try
@@ -36,7 +48,18 @@ try
     var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
     var system = Directory.EnumerateFiles(runtime, "System.*.dll")
         .Select(path => MetadataReference.CreateFromFile(path));
-    var compilation = CSharpCompilation.Create("Query", references: refs.Concat(system));
+    PortableExecutableReference[] extra = impact is null ? [] : impact.ExtraReferences
+        .Select(Path.GetFullPath).Distinct().Where(path => !files.Contains(path))
+        .Select(path => MetadataReference.CreateFromFile(path)).ToArray();
+    if (impact is not null)
+    {
+        var additionalSystem = new[] { "mscorlib.dll", "netstandard.dll", "Microsoft.CSharp.dll" }
+            .Select(name => Path.Combine(runtime, name)).Where(File.Exists)
+            .Select(path => MetadataReference.CreateFromFile(path));
+        system = system.Concat(additionalSystem);
+    }
+    var compilation = CSharpCompilation.Create("Query", references: refs.Concat(system).Concat(extra),
+        options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
     var assemblies = new List<IAssemblySymbol>();
     foreach (var reference in refs)
     {
@@ -47,11 +70,38 @@ try
         assemblies.Add(assembly);
     }
 
+    foreach (var reference in extra)
+    {
+        if (compilation.GetAssemblyOrModuleSymbol(reference) is not IAssemblySymbol assembly)
+            return Reply("invalid_reference", reference.FilePath!, 2);
+        inputs.Add(new { assembly = assembly.Identity.ToString(), path = reference.FilePath });
+    }
+
     var query = args[2];
-    var action = args[1];
-    var matches = assemblies.SelectMany(a => Types(a.GlobalNamespace))
+    string? assemblyName = null;
+    var types = assemblies.SelectMany(a => Types(a.GlobalNamespace));
+    if (impact is not null)
+    {
+        try { compilation = impact.WithSources(compilation, inputs); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return Reply("invalid_source", ex.Message, 2);
+        }
+        types = types.Concat(Types(compilation.Assembly.GlobalNamespace, publicOnly: false));
+        var separator = query.IndexOf("::", StringComparison.Ordinal);
+        if (separator >= 0)
+        {
+            assemblyName = query[..separator];
+            query = query[(separator + 2)..];
+            if (string.IsNullOrWhiteSpace(assemblyName) || string.IsNullOrWhiteSpace(query))
+                return Reply("usage", usage, 2);
+        }
+    }
+
+    var matches = types
         .Where(t => action == "search" ? t.ToDisplayString().Contains(query, StringComparison.OrdinalIgnoreCase)
-            : t.Name == query || t.ToDisplayString() == query)
+            : (assemblyName is null || t.ContainingAssembly.Name == assemblyName)
+                && (t.Name == query || t.ToDisplayString() == query))
         .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal).ToList();
     var candidates = matches.Take(40).Select(t => new { name = t.ToDisplayString(), assembly = t.ContainingAssembly.Name });
     if (action == "search" || matches.Count != 1)
@@ -61,6 +111,12 @@ try
     }
 
     var type = matches.Single();
+    if (impact is not null)
+    {
+        var (status, result, exitCode) = impact.Find(compilation, type);
+        return Reply(status, result, exitCode);
+    }
+
     var format = new SymbolDisplayFormat(typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces, propertyStyle: SymbolDisplayPropertyStyle.ShowReadWriteDescriptor, miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeAccessibility |
             SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeModifiers |
@@ -108,18 +164,18 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or B
     return Reply("invalid_reference", ex.Message, 2);
 }
 
-static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol parent)
+static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol parent, bool publicOnly = true)
 {
     foreach (var member in parent.GetMembers())
     {
         if (member is INamespaceSymbol ns)
         {
-            foreach (var child in Types(ns)) yield return child;
+            foreach (var child in Types(ns, publicOnly)) yield return child;
         }
-        else if (member is INamedTypeSymbol { DeclaredAccessibility: Accessibility.Public } type)
+        else if (member is INamedTypeSymbol type && (!publicOnly || type.DeclaredAccessibility == Accessibility.Public))
         {
             yield return type;
-            foreach (var child in Types(type)) yield return child;
+            foreach (var child in Types(type, publicOnly)) yield return child;
         }
     }
 }

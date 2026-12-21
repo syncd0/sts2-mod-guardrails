@@ -21,8 +21,17 @@ internal static class Tests
 {
 	private static int _failed;
 
-	private static int Main()
+	private static int Main(string[] args)
 	{
+		if (args is ["--observation-fixture"])
+		{
+			Environment.SetEnvironmentVariable("STS2_GUARDRAILS_OBSERVE", "1");
+			ClearStatics();
+			Enabled(HookSpec.Of<Good>());
+			RunScope.ResetAll("fixture");
+			foreach (string line in Logger.Lines) Console.WriteLine(line);
+			return 0;
+		}
 		foreach (MethodInfo test in typeof(Tests).GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
 			.Where(m => m.GetCustomAttribute<TestAttribute>() != null))
 		{
@@ -336,6 +345,25 @@ internal static class Tests
 		Logged("同一调用链内的重入");
 		second.Dispose();
 		Equal(false, latch.IsHeld, "释放");
+	}
+
+	[Test] private static void ObservationsAreOptInAndReportFailures()
+	{
+		const string key = "STS2_GUARDRAILS_OBSERVE";
+		string? old = Environment.GetEnvironmentVariable(key);
+		try
+		{
+			Environment.SetEnvironmentVariable(key, null);
+			Logger.Lines.Clear();
+			Guardrails.Init("Test");
+			Equal(false, Logger.Lines.Any(l => l.Contains("[guardrails-event]")), "默认关闭");
+			Environment.SetEnvironmentVariable(key, "1");
+			Guardrails.Init("Test");
+			Equal(false, Enabled(HookSpec.Of<NoTargets>()), "失败时功能停用");
+			Logged("[guardrails-event]");
+			Logged(@"""kind"":""feature"",""name"":""f"",""ok"":false");
+		}
+		finally { Environment.SetEnvironmentVariable(key, old); }
 	}
 
 	[Test] private static void InitLogsTheBuildId()

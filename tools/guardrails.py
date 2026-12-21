@@ -495,7 +495,7 @@ def load_config(path: Path | None) -> tuple[dict, Path]:
     if unknown:
         raise ConfigError(f'配置里有不认识的键：{"、".join(unknown)}')
     framework = user.get('framework', DEFAULT_CONFIG['framework'])
-    if framework not in FRAMEWORK_PRESETS:
+    if not isinstance(framework, str) or framework not in FRAMEWORK_PRESETS:
         raise ConfigError(f'未知的 framework：{framework}（可选 {"、".join(FRAMEWORK_PRESETS)}）')
     rules = user.get('rules', {})
     if not isinstance(rules, dict):
@@ -513,6 +513,9 @@ def load_config(path: Path | None) -> tuple[dict, Path]:
     for key in ('exclude', 'patch_registry_files', 'model_roots', 'extra_model_roots'):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise ConfigError(f'{key} 应该是字符串数组')
+    for key in ('localization', 'patch_register_doc'):
+        if cfg[key] is not None and not isinstance(cfg[key], str):
+            raise ConfigError(f'{key} 应为字符串或 null')
     for key in ('source', 'id_manifest', 'patch_interface'):
         if not isinstance(cfg[key], str) or not cfg[key]:
             raise ConfigError(f'{key} 应该是非空字符串')

@@ -36,8 +36,53 @@ internal static class Guardrails
 		// 每次编译出的内容不同，这个标识就不同。sts2_preflight.py 拿它和编译产物比对，确认游戏里跑的是哪一版。
 		var assembly = typeof(Guardrails).Assembly;
 		_logger.Info($"[guardrails-build] {assembly.GetName().Name} {assembly.ManifestModule.ModuleVersionId}");
+		Observation.Start();
 	}
 
 	private static InvalidOperationException NotInitialized()
 		=> new("请先在模组初始化方法里调用 Guardrails.Init(modId)");
+}
+
+/// <summary>Optional, local-only diagnostic events. No game objects, log listener or network access.</summary>
+internal static class Observation
+{
+	private static readonly object Gate = new();
+	private static string? _session; // guardrails:global one session per mod initialization
+	private static int _sequence; // guardrails:global ordering within a diagnostic session
+
+	internal static void Start()
+	{
+		lock (Gate)
+		{
+			_session = null;
+			_sequence = 0;
+			if (Environment.GetEnvironmentVariable("STS2_GUARDRAILS_OBSERVE") != "1")
+				return;
+			_session = Guid.NewGuid().ToString("N");
+			Emit("start", typeof(Guardrails).Assembly.GetName().Name ?? "");
+		}
+	}
+
+	internal static void Emit(string kind, string name = "", bool ok = true, int count = 0)
+	{
+		if (_session == null) return;
+		lock (Gate)
+		{
+			try
+			{
+				var data = new
+				{
+					v = 1, mod = Guardrails.ModId, session = _session, seq = ++_sequence,
+					build = typeof(Guardrails).Assembly.ManifestModule.ModuleVersionId,
+					kind, name, ok, count,
+				};
+				Guardrails.Logger.Info("[guardrails-event] " + System.Text.Json.JsonSerializer.Serialize(data));
+			}
+			catch (Exception)
+			{
+				// Optional diagnostics must never change patch installation or run reset behavior.
+				_session = null;
+			}
+		}
+	}
 }

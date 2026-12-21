@@ -73,6 +73,7 @@ internal static class PatchHost
 			ok = false;
 		}
 		Installed[hook.PatchType] = (hook, ok);
+		Observation.Emit("patch", hook.PatchType.FullName ?? hook.Name, ok);
 		if (!ok)
 		{
 			Guardrails.Logger.Error($"补丁 {hook.Name} 未能安装（目标方法可能因游戏更新而改名或改签名），把它列为必需依赖的功能会停用。");
