@@ -9,7 +9,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=env.sh
-source "$HERE/env.sh"
+source "$HERE/env.sh" || { echo "build.sh: 依赖没有下载齐，没有开始编译（检查网络后重试）" >&2; exit 3; }
 
 TARGET="${1:?用法：tools/build.sh <工程目录或 .csproj>}"; shift
 if [ -d "$TARGET" ]; then

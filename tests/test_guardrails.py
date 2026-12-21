@@ -54,7 +54,7 @@ class BadMod(unittest.TestCase):
         self.assertEqual(self.code, 1)
 
     def test_every_active_rule_fires(self):
-        self.assertEqual(self.rules, active_rules('ritsulib') - {'loc-parse'})
+        self.assertEqual(self.rules, active_rules('ritsulib') - {'loc-parse', 'source-parse'})
 
     def test_code_rules_point_at_lines(self):
         for hit in [('nondeterministic-random', 'Relics.cs', 16), ('melted-relic-lookup', 'Relics.cs', 17),
@@ -114,11 +114,16 @@ class BaseLibBad(unittest.TestCase):
             mod = Path(tmp) / 'mod'
             shutil.copytree(FIXTURES / 'baselib-bad', mod)
             (mod / 'ids.json').unlink()
+            # 样例里有重复的存档键：这种源码不能记成基线，先改掉再记。
+            with self.assertRaises(subprocess.CalledProcessError):
+                snapshot(mod / 'guardrails.json')
+            self.assertFalse((mod / 'ids.json').exists())
+            edit(mod / 'src' / 'Relics.cs', 'HeatAgain = new(() => 0, "Ember_Heat")', 'HeatAgain = new(() => 0, "Ember_Heat2")')
             snapshot(mod / 'guardrails.json')
             manifest = json.loads((mod / 'ids.json').read_text(encoding='utf-8'))
             self.assertEqual(manifest['scheme'], 'baselib')
             self.assertEqual(set(manifest['models']), {'EMBER-Coal', 'EMBER-Ash', 'OLD_SPARK', 'EMBER-Cinder'})
-            self.assertEqual(manifest['saved_fields'], ['Player_Ember_Heat', 'Player_Ember_Smoke'])
+            self.assertEqual(manifest['saved_fields'], ['Player_Ember_Heat', 'Player_Ember_Heat2', 'Player_Ember_Smoke'])
 
 
 class BaseLibGood(unittest.TestCase):
@@ -206,7 +211,7 @@ class LineEndings(unittest.TestCase):
 class Stripper(unittest.TestCase):
     def test_keeps_line_numbers_and_blanks_literals(self):
         src = 'a = "x // y";\n/* new Random()\n*/ b = @"q""r"; c = \'"\';\n// tail'
-        out = guardrails.strip_csharp(src)
+        out, _ = guardrails.lex_csharp(src)
         self.assertEqual(out.count('\n'), src.count('\n'))
         self.assertEqual(len(out), len(src))
         self.assertNotIn('Random', out)

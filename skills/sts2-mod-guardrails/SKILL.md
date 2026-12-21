@@ -29,6 +29,7 @@ BaseLib / Harmony 模组：写普通 Harmony 补丁类，加 `[HarmonyPatch(...)
 **先**在 `docs/patch-register.md` 登记理由，**再**写进功能表 `Feature(required: ...)`。一个补丁类只放一套逻辑，两个目标逻辑不同就拆成两个类。
 
 补丁装不上时怎么办，在功能表里决定：必需补丁缺失 → 整个功能停用（遗物不进池、事件不注入）；可选补丁缺失 → 只降级。
+「可有可无」只写在功能表的 `optional` 里，不要把补丁类的 `IsCritical` 设成 false。每个动态补丁（`HookSpec.Dynamic<TOwner>`）用自己的 TOwner 类。
 不要让补丁失败只留一行日志，那会产生「只生效一半」的遗物，进而破坏存档。
 
 ## 不能凭猜测判断的事
@@ -46,12 +47,12 @@ BaseLib / Harmony 模组：写普通 Harmony 补丁类，加 `[HarmonyPatch(...)
 | 迁移到 RitsuLib 时用 `LegacyIdRegistration` 保住旧 ID | RitsuLib 默认给 ID 加模组前缀 | 启动自检 `Verify()` |
 | BaseLib：不改类名和根命名空间（子命名空间可移动）；迁移旧模组用 `[CustomID("旧ID")]` 钉住旧 ID | 实现 `ICustomModel` 的类，ID 是「根命名空间第一段转大写 + `-` + 由类名推导的条目名（驼峰转大写下划线）」，`[CustomID]` 覆盖且不被继承 | `id-manifest` |
 | BaseLib：卡牌、遗物、药水基类必须有 `[Pool(typeof(...))]`（可继承） | 没有的话 BaseLib 注册时抛异常（构造函数传 `autoAdd: false` 的除外，检查规则不识别，用 `guardrails:allow` 放行） | `baselib-pool-missing` |
-| BaseLib：`SavedSpireField` 必须是静态字段，名字写字符串字面量并带模组前缀，发布后不改持有者类型和名字 | 存档键是「持有者类型短名_名字」，不含模组 Id | `baselib-saved-field` `id-manifest` |
+| BaseLib：`SavedSpireField` 必须是静态字段，名字写字符串字面量（或 `nameof`、`const string`）并带模组前缀，发布后不改持有者类型和名字 | 存档键是「持有者类型短名_名字」，不含模组 Id | `baselib-saved-field` `id-manifest` |
 | BaseLib：补丁类带 guardrails 分类并登记，不调 `PatchAll` | 不带分类不受功能表管理；`PatchAll` 会重复安装 | `patch-ungated` `patch-double-install` |
 | 不用 `System.Random` | 联机各端结果不同 | `nondeterministic-random` |
 | 用 `ActiveRelic<T>()` 代替 `GetRelic<T>()` | 后者可能命中已融化的副本 | `melted-relic-lookup` |
 | 局内静态字段用 `RunScope.Register` 登记，写在同一文件 | 状态带进下一局 | `static-state` |
-| 防重入用 `HookLatch`，在战斗边界 `Reset`，克隆时重建 | 裸 bool 卡住后遗物永久失效 | — |
+| 防重入用 `HookLatch`，在战斗开始时 `Reset`（不要在加锁的钩子里先 `Reset`），克隆时重建 | 裸 bool 卡住后遗物永久失效；先 `Reset` 再 `TryEnter` 等于没锁 | — |
 | 补丁方法不写 `async void` | Harmony 不等待，异常丢失 | `async-void-hook` |
 | 不写空 catch | 失败被静默吞掉 | `empty-catch` |
 | 本地化各语言键一致、BBCode 配对 | 缺键显示原始键名 | `loc-keys` `loc-bbcode` |
@@ -65,4 +66,4 @@ BaseLib / Harmony 模组：写普通 Harmony 补丁类，加 `[HarmonyPatch(...)
 1. 再跑一次 `guardrails.py check`，新增的问题必须修掉，或在代码行上写 `// guardrails:allow <规则> <理由>`。
 2. `tools/build.sh .` 编译通过。
 3. 涉及游戏行为的改动，附实机测试交接。
-4. 发布后运行 `guardrails.py snapshot`，提交新的 ID 清单。
+4. 发布后运行 `guardrails.py snapshot`，提交新的 ID 清单。它拒绝写入时先看列出的丢失项，不要直接加 `--allow-removals`：那些可能是玩家存档里的东西。

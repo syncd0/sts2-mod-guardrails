@@ -1,4 +1,4 @@
-# 不装游戏，用引用程序集编译 STS2 模组（Windows PowerShell 5.1 / PowerShell 7 通用）。只输出错误、警告和最终结果。
+﻿# 不装游戏，用引用程序集编译 STS2 模组（Windows PowerShell 5.1 / PowerShell 7 通用）。只输出错误、警告和最终结果。
 #
 # 用法：tools/build.ps1 <工程目录或 .csproj> [-Sts2Dir <游戏安装目录>] [额外的 dotnet build 参数...]
 #
@@ -17,7 +17,13 @@ param(
 	[Parameter(ValueFromRemainingArguments = $true)][string[]]$Extra
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'env.ps1')
+try {
+	. (Join-Path $PSScriptRoot 'env.ps1')
+} catch {
+	[Console]::Error.WriteLine("$_")
+	[Console]::Error.WriteLine('build.ps1: 依赖没有下载齐，没有开始编译')
+	exit 3
+}
 
 if (Test-Path -LiteralPath $Target -PathType Container) {
 	$projFile = Get-ChildItem -LiteralPath $Target -Filter '*.csproj' -File | Select-Object -First 1

@@ -10,7 +10,7 @@ namespace Sts2Guardrails;
 /// 布尔值就一直是 true，之后这个遗物再也不会触发，而且没有任何日志。
 ///
 /// 这里多了三点，拦截语义不变（重入和重叠触发都返回 false）：
-/// 1. 自愈：在战斗边界调用 <see cref="Reset"/> 强制释放，卡住时记警告；
+/// 1. 自愈：在下一场战斗开始时调用 <see cref="Reset"/> 强制释放，卡住时记警告；
 /// 2. 世代令牌：Reset 之后，迟到的旧 Scope.Dispose 不会解开后来者的锁；
 /// 3. 诊断：被拦截时记日志，并用 AsyncLocal 区分「同一调用链内的重入」与「重叠的独立触发」。
 ///
@@ -19,6 +19,8 @@ namespace Sts2Guardrails;
 /// if (!Latch.TryEnter(out var scope)) return;
 /// using (scope) { await ...; }
 /// </code>
+/// 不要在同一个钩子里先 Reset 再 TryEnter：那等于每次都先开锁，重叠触发一个也拦不住。
+/// 锁也不管「这一局还在不在」：await 之后要写状态的，先用 <see cref="RunScope.IsCurrent"/> 确认对局没被替换。
 ///
 /// 克隆陷阱：遗物会被 MemberwiseClone，锁对象如果是普通字段，规范模型和克隆体会共用一把锁。
 /// 写成惰性属性，并在 DeepCloneFields 里置空：
@@ -59,7 +61,8 @@ internal sealed class HookLatch
 	private int _dropCount;
 
 	// 当前异步流是哪次进入产生的。只用于日志区分，不参与放行判断。
-	private readonly AsyncLocal<long> _flowToken = new();
+	// 用可空的引用类型：值为 null 时 AsyncLocal 不在执行上下文里占位置。存 0 的话，锁用完后长寿命的上下文会一直留着它。
+	private readonly AsyncLocal<object?> _flowToken = new();
 
 	public HookLatch(string name)
 	{
@@ -85,14 +88,13 @@ internal sealed class HookLatch
 		{
 			if (_heldToken == 0)
 			{
-				long token = ++_nextToken;
-				_heldToken = token;
+				_heldToken = ++_nextToken;
 				_dropCount = 0;
-				_flowToken.Value = token;
-				scope = new Scope(this, token);
+				_flowToken.Value = _heldToken;
+				scope = new Scope(this, _heldToken);
 				return true;
 			}
-			sameFlow = _flowToken.Value == _heldToken;
+			sameFlow = _flowToken.Value is long token && token == _heldToken;
 			drops = ++_dropCount;
 		}
 		scope = default;
@@ -105,7 +107,7 @@ internal sealed class HookLatch
 		return false;
 	}
 
-	/// <summary>强制释放（在战斗开始、战斗结束、进入房间等边界调用）。当时仍被持有说明上次等待没有正常结束，记警告。</summary>
+	/// <summary>强制释放。在新的一轮开始时调用（战斗开始、进入房间），不要在要加锁的钩子里调用。当时仍被持有说明上次等待没有正常结束，记警告。</summary>
 	public void Reset(string reason)
 	{
 		bool wasHeld;
@@ -114,6 +116,7 @@ internal sealed class HookLatch
 		{
 			wasHeld = _heldToken != 0;
 			drops = _dropCount;
+			ForgetFlow(_heldToken);
 			_heldToken = 0;
 			_dropCount = 0;
 		}
@@ -125,6 +128,7 @@ internal sealed class HookLatch
 
 	private void Release(long token)
 	{
+		ForgetFlow(token);
 		lock (_gate)
 		{
 			if (_heldToken == token)
@@ -132,5 +136,12 @@ internal sealed class HookLatch
 				_heldToken = 0;
 			}
 		}
+	}
+
+	/// <summary>只能清掉当前异步流里的标记；别的流里的标记由那边的 Dispose 清。</summary>
+	private void ForgetFlow(long token)
+	{
+		if (_flowToken.Value is long current && current == token)
+			_flowToken.Value = null;
 	}
 }

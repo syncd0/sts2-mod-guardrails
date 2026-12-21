@@ -90,6 +90,18 @@ internal static class Features
 		// 失败时没有任何功能可以停用来补救（状态可能跨局残留），只能在日志里报错。
 		=> new(RunScopeId, "对局状态复位", required: new[] { resetHook });
 
+	private enum InstallState
+	{
+		NotStarted,
+		Installing,
+		Succeeded,
+		Failed,
+	}
+
+	private static InstallState _state; // guardrails:global 启动时安装一次
+
+	private static bool _blockedLogged;
+
 	private static FeatureRegistry? _registry; // guardrails:global 启动时安装一次
 
 	private static readonly Dictionary<Type, bool> RelicActiveCache = new();
@@ -98,12 +110,29 @@ internal static class Features
 
 	/// <summary>
 	/// 安装全部补丁并判定各功能是否可用。在模组初始化时调用一次。
-	/// 功能 Id 重复、两个不同的补丁类同名、缺少局内状态复位功能，都会直接抛异常（开发期就能发现）。
+	/// 功能 Id 重复、补丁类冲突、缺少局内状态复位功能，都会直接抛异常（开发期就能发现）。
+	/// 抛异常之后不能重试：<see cref="IsEnabled"/> 和 <see cref="IsRelicActive"/> 一律返回 false，
+	/// 即使调用方吞掉了异常，依赖补丁的内容也不会在没有补丁的情况下出现。
 	/// </summary>
 	public static void InstallAll(IEnumerable<Feature> features)
 	{
-		if (_registry != null)
+		if (_state != InstallState.NotStarted)
 			throw new InvalidOperationException("Features.InstallAll 只能调用一次");
+		_state = InstallState.Installing;
+		try
+		{
+			InstallCore(features);
+			_state = InstallState.Succeeded;
+		}
+		catch
+		{
+			_state = InstallState.Failed;
+			throw;
+		}
+	}
+
+	private static void InstallCore(IEnumerable<Feature> features)
+	{
 		List<Feature> list = features.ToList();
 		if (list.All(f => f.Id != RunScopeId))
 		{
@@ -122,10 +151,6 @@ internal static class Features
 			if (failure != null)
 				disabled.Add($"{feature.DisplayName}（{failure}）");
 		}
-		lock (RelicActiveCache)
-		{
-			RelicActiveCache.Clear();
-		}
 		if (disabled.Count == 0)
 		{
 			Guardrails.Logger.Info($"补丁安装完成：{_registry.All.Count} 个功能全部可用，共 {PatchHost.InstalledCount} 个补丁类。");
@@ -137,20 +162,32 @@ internal static class Features
 		}
 	}
 
-	/// <summary>按 Id 查询功能是否可用。Id 写错会抛异常。</summary>
+	/// <summary>按 Id 查询功能是否可用。Id 写错会抛异常；安装失败后总是 false。</summary>
 	public static bool IsEnabled(string featureId)
-		=> (_registry ?? throw new InvalidOperationException("Features.InstallAll 还没有调用")).Get(featureId).Enabled;
+		=> _state != InstallState.Failed
+			&& (_registry ?? throw new InvalidOperationException("Features.InstallAll 还没有调用")).Get(featureId).Enabled;
 
-	/// <summary>该遗物所属的所有功能是否都可用。不属于任何功能的遗物总是可用。在遗物基类的 IsAllowedInternal 里调用。</summary>
+	/// <summary>
+	/// 该遗物所属的所有功能是否都可用。不属于任何功能的遗物总是可用。在遗物基类的 IsAllowedInternal 里调用。
+	/// <see cref="InstallAll"/> 没有成功完成时一律返回 false：这时不知道哪些遗物依赖哪些补丁，只能全部拦下。
+	/// </summary>
 	public static bool IsRelicActive(Type relicType)
 	{
+		if (_state != InstallState.Succeeded)
+		{
+			if (!_blockedLogged)
+			{
+				_blockedLogged = true;
+				Guardrails.Logger.Error($"功能表没有安装成功（{_state}），本模组的遗物都不会进入掉落池。Features.InstallAll 没有调用，或者抛了异常（往上找日志）。");
+			}
+			return false;
+		}
 		lock (RelicActiveCache)
 		{
 			if (RelicActiveCache.TryGetValue(relicType, out bool cached))
 				return cached;
 			bool active = All.Where(f => f.Relics.Any(r => r.IsAssignableFrom(relicType))).All(f => f.Enabled);
-			if (_registry != null)
-				RelicActiveCache[relicType] = active;
+			RelicActiveCache[relicType] = active;
 			return active;
 		}
 	}
@@ -168,7 +205,7 @@ internal sealed class FeatureRegistry
 	internal FeatureRegistry(IReadOnlyList<Feature> features)
 	{
 		All = Array.AsReadOnly(features.ToArray());
-		Dictionary<string, Type> names = new(StringComparer.Ordinal);
+		Dictionary<string, HookSpec> names = new(StringComparer.Ordinal);
 		List<HookSpec> hooks = new();
 		foreach (Feature feature in All)
 		{
@@ -176,11 +213,14 @@ internal sealed class FeatureRegistry
 				throw new InvalidOperationException($"功能 Id 为空或重复：{feature.Id}");
 			foreach (HookSpec hook in feature.RequiredHooks.Concat(feature.OptionalHooks))
 			{
-				// RitsuLib 按名字创建补丁器，同名的不同类型不能共享安装状态。
-				if (names.TryAdd(hook.Name, hook.PatchType))
+				// RitsuLib 按名字创建补丁器，安装结果按补丁类记录，所以同名的不同补丁不能并存。
+				if (names.TryAdd(hook.Name, hook))
 					hooks.Add(hook);
-				else if (names[hook.Name] != hook.PatchType)
-					throw new InvalidOperationException($"补丁器名称冲突：{names[hook.Name]} 和 {hook.PatchType}");
+				else if (names[hook.Name].PatchType != hook.PatchType)
+					throw new InvalidOperationException($"补丁器名称冲突：{names[hook.Name].PatchType} 和 {hook.PatchType}");
+				else if (!names[hook.Name].IsSameAs(hook))
+					throw new InvalidOperationException(
+						$"{hook.PatchType} 登记了两份不同的补丁：每个动态补丁用自己的 TOwner 类；要共用时先存成变量，再在各功能里引用同一个 HookSpec");
 			}
 		}
 		Hooks = hooks.AsReadOnly();

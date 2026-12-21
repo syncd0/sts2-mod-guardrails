@@ -21,44 +21,47 @@ internal static class LegacyIdRegistration
 {
 	private static readonly List<(Type Model, string LegacyEntry)> Registered = new();
 
+	private static readonly List<Type> Failed = new();
+
 	public static int RegisteredCount => Registered.Count;
 
 	public static void RegisterRelics(Type pool, IEnumerable<Type> relics)
 	{
-		ModContentRegistry registry = RitsuLibFramework.GetContentRegistry(Guardrails.ModId);
 		foreach (Type relic in relics)
-			Register(relic, pool, entry => registry.RegisterRelic(pool, relic, entry));
+			Register(relic, pool, (registry, entry) => registry.RegisterRelic(pool, relic, entry));
 	}
 
 	public static void RegisterCard(Type pool, Type card)
 	{
-		ModContentRegistry registry = RitsuLibFramework.GetContentRegistry(Guardrails.ModId);
-		Register(card, pool, entry => registry.RegisterCard(pool, card, entry));
+		Register(card, pool, (registry, entry) => registry.RegisterCard(pool, card, entry));
 	}
 
-	private static void Register(Type model, Type pool, Action<ModelPublicEntryOptions> register)
+	private static void Register(Type model, Type pool, Action<ModContentRegistry, ModelPublicEntryOptions> register)
 	{
 		try
 		{
 			// 必须在注册之前取：注册后 ModelDb.GetEntry 返回的是 RitsuLib 改写后的值。
 			string legacyEntry = ModelDb.GetEntry(model);
-			register(ModelPublicEntryOptions.FromFullPublicEntry(legacyEntry));
+			register(RitsuLibFramework.GetContentRegistry(Guardrails.ModId), ModelPublicEntryOptions.FromFullPublicEntry(legacyEntry));
 			Registered.Add((model, legacyEntry));
 		}
 		catch (Exception ex)
 		{
-			// 单个模型注册失败不能连带后面的模型一起失效。
+			// 单个模型注册失败不能连带后面的模型一起失效。先记下来，Verify 会算进结果。
+			Failed.Add(model);
 			Guardrails.Logger.Error($"注册 {model.Name} 到 {pool.Name} 失败：{ex}");
 		}
 	}
 
 	/// <summary>
-	/// 启动自检：每个模型在 ModelDb 里的 ID 是否与旧版完全一致。返回不一致的个数。
-	/// 不一致意味着旧存档里的这个模型读不出来、联机双方 ID 对不上，应当作严重错误处理。
+	/// 启动自检：每个模型是否都注册上了，在 ModelDb 里的 ID 是否与旧版完全一致。返回有问题的个数，不为 0 时调用方必须处理。
+	/// 没注册上或不一致，都意味着旧存档里的这个模型读不出来、联机双方 ID 对不上，应当作严重错误处理。
 	/// </summary>
 	public static int Verify()
 	{
-		int mismatches = 0;
+		foreach (Type model in Failed)
+			Guardrails.Logger.Error($"ID 自检失败：{model.Name} 没有注册上（原因见上面的注册日志），旧存档里的它会读不出来！");
+		int problems = Failed.Count;
 		foreach ((Type model, string legacyEntry) in Registered)
 		{
 			string actual;
@@ -68,18 +71,20 @@ internal static class LegacyIdRegistration
 			}
 			catch (Exception ex)
 			{
-				mismatches++;
+				problems++;
 				Guardrails.Logger.Error($"ID 自检：读取 {model.Name} 的 ID 失败：{ex.Message}");
 				continue;
 			}
 			if (!string.Equals(actual, legacyEntry, StringComparison.Ordinal))
 			{
-				mismatches++;
+				problems++;
 				Guardrails.Logger.Error($"ID 自检失败：{model.Name} 应为 {legacyEntry}，实际为 {actual}。旧存档与联机将不兼容！");
 			}
 		}
-		if (mismatches == 0)
+		if (Failed.Count + Registered.Count == 0)
+			Guardrails.Logger.Warn("ID 自检：没有登记过任何模型，什么也没检查。是不是忘了先调用 RegisterRelics / RegisterCard？");
+		else if (problems == 0)
 			Guardrails.Logger.Info($"ID 自检通过：{Registered.Count} 个模型的 ID 与旧版一致");
-		return mismatches;
+		return problems;
 	}
 }

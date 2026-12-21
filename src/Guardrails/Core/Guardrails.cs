@@ -33,6 +33,9 @@ internal static class Guardrails
 			throw new ArgumentException("modId 不能为空", nameof(modId));
 		_modId = modId;
 		_logger = new Logger(modId, LogType.Generic);
+		// 每次编译出的内容不同，这个标识就不同。sts2_preflight.py 拿它和编译产物比对，确认游戏里跑的是哪一版。
+		var assembly = typeof(Guardrails).Assembly;
+		_logger.Info($"[guardrails-build] {assembly.GetName().Name} {assembly.ManifestModule.ModuleVersionId}");
 	}
 
 	private static InvalidOperationException NotInitialized()

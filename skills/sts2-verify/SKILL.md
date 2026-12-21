@@ -40,27 +40,34 @@ dotnet build -c Release                          # 或项目自己的编译脚�
 
 1. 把编译产物复制进游戏 `mods`（项目有部署脚本就用它）。
 2. **重启游戏**：游戏只在启动时加载模组 DLL。重启需要用户自己操作时，明确请用户重启，并等用户说好了再继续。
-3. 跑预检，全部 PASS 才继续：
+3. 跑预检：
 
 ```bash
 python3 <guardrails>/tools/sts2_preflight.py --built bin/Release/<Mod>.dll --deployed "<游戏>/mods/<Mod>/<Mod>.dll" \
     --expect-log "<模组初始化日志>" --expect-log "<框架初始化日志>"
 ```
 
-有 FAIL 就把原文给用户看，说明要怎么修环境，不要开测。
+- 有 FAIL：把原文给用户看，说明要怎么修环境，不要开测。
+- 只有 WARN：先人工确认再继续，并把确认结果写进回报。最常见的是「运行版本：未验证」：磁盘上的文件对，但日志里没有证据说明游戏加载的是它。
+  模组入口调用 `Guardrails.Init` 就会打出 `[guardrails-build]` 行，预检据此确认运行版本。没用这套源码的模组，向用户确认「复制之后重启过游戏」。
 
 ## 4. 派子代理实测
 
 分工：**子代理只用 STS2MCP 操作游戏并回报结果；读计划、截日志、写回报文件都由主会话做。** 子代理默认在后台运行，后台只有 MCP 工具可靠；它的工具里也没有写文件和执行命令，改不了代码。
 
-1. 记下开测行号：`python3 <guardrails>/tools/gamelog.py mark`，记为 N。
-2. 派 sts2-tester 子代理。提示词里**贴出要测的用例全文**（准备 / 操作 / 正确结果），以及本模组相关 ID、预检结果里的 STS2MCP 版本。不要只给文件路径：后台子代理可能读不了文件。
+**一次只派一条用例**，前后各记一个日志标记。整批派出去、最后再截日志的话，关键字相同的用例会混在一起，分不清哪行是谁的。
+
+1. 开测时记一个标记：`python3 <guardrails>/tools/gamelog.py mark`，记为 M0。第 n 条用例从 M(n-1) 开始，到 Mn 结束。
+2. 派 sts2-tester 子代理做第 1 条。提示词里**贴出这条用例的全文**（准备 / 操作 / 正确结果），以及本模组相关 ID、预检结果里的 STS2MCP 版本。不要只给文件路径：后台子代理可能读不了文件。
+   它回复完成后再 `mark` 一次，记为 M1；然后用 SendMessage 给**同一个**子代理发第 2 条，依此类推。
 3. 子代理回复 `状态：BLOCKED` 时：
    1. 把「需要人做」原样转给用户，请用户在游戏里照做。
    2. 用户说做完了，SendMessage 给**同一个**子代理：「已完成：……，从 <编号> 第 <几> 步继续」。不要新开一个，否则它会丢掉已测的进度。
-4. 子代理回复 `状态：完成` 后，截日志并写回报：
-   - 每条用例：`python3 <guardrails>/tools/gamelog.py since N --grep <该用例的日志关键字>`。
-   - 全部错误行：`python3 <guardrails>/tools/gamelog.py errors --since N`。
+4. 全部做完后，截日志并写回报：
+   - 每条用例：`python3 <guardrails>/tools/gamelog.py since M(n-1) --until Mn --grep <该用例的日志关键字>`。
+   - 每条用例期间的错误行：`python3 <guardrails>/tools/gamelog.py errors --since M(n-1) --until Mn`。
+   - 整场的全部错误行：`python3 <guardrails>/tools/gamelog.py errors --since M0`。
+   - 中途重启过游戏：重启前的标记在新日志里对不上，命令会提示；用 `--log` 指向同目录里 Godot 另存的 `godot<日期时间>.log` 再截。
    - 按交接模板第 4 节写 `docs/<版本>-实机测试回报.md`：子代理的结果 + 日志原文 + 预检输出。
 
 一次只派一个测试子代理：它们共用同一个游戏客户端。联机用例每个客户端要有自己的 STS2MCP 端口和 MCP 连接，配好之前标「未测」。
@@ -70,7 +77,7 @@ python3 <guardrails>/tools/sts2_preflight.py --built bin/Release/<Mod>.dll --dep
 子代理的回报是**它的说法**，不是结论。逐条复核：
 
 - **通过**：判定依据（字段或日志原文）真的对得上正确结果吗？依据缺失的改成「存疑」。
-- **失败**：在回报的日志原文里找到根因线索，必要时自己用 `gamelog.py since <行号>` 再看一遍。分成：
+- **失败**：在回报的日志原文里找到根因线索，必要时自己用 `gamelog.py since <开始标记> --until <结束标记>` 再看一遍。分成：
   - **确认的问题**：有日志或状态证据，能指到具体行为。
   - **存疑**：现象有了，证据不够。写出缺什么证据，要加哪行日志。
   - **环境问题**：版本不对、布置失败、STS2MCP 卡住，和模组无关。

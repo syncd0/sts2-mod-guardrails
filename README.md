@@ -69,8 +69,8 @@ flowchart TD
 | `src/Guardrails/Harmony/` | Harmony / BaseLib 适配：`HookSpec.Harmony(typeof(X))`、`GuardrailsHarmony.Category`、`GuardrailsHarmony.RunScopeFeature()` |
 | `sample/` | RitsuLib 示例模组（Core + RitsuLib），演示上面每个类怎么用，同时用来确认这些源码能编译 |
 | `sample-baselib/` | BaseLib 示例模组（Core + Harmony） |
-| `tools/gamelog.py` | 给实机测试者：按用例截取游戏日志 `godot.log`，去掉 Steam ID 和系统用户名 |
-| `tools/sts2_preflight.py` | 实机测试开测前预检：部署的 DLL 是不是刚编译的那个、游戏启动后有没有被替换、STS2MCP 连不连得上、模组有没有加载 |
+| `tools/gamelog.py` | 给实机测试者：按用例截取游戏日志 `godot.log`（开始和结束各记一个标记），去掉 Steam ID 和系统用户名 |
+| `tools/sts2_preflight.py` | 实机测试开测前预检：部署的 DLL 是不是刚编译的那个、游戏里跑的是不是这一版、STS2MCP 是不是这个游戏的、模组有没有加载 |
 | `skills/` | 给 Claude Code 等 agent 的 skill：`sts2-mod-guardrails`、`real-game-handoff`（写交接）、`sts2mcp-tester`（用 STS2MCP 执行交接）、`sts2-verify`（本机有游戏时：冷检查后派子代理实机检查） |
 | `templates/` | `AGENTS.md`、补丁登记表、实机测试交接、检查配置（`guardrails.json` 对应 RitsuLib，`guardrails-baselib.json` 对应 BaseLib）、CI 工作流、`Sts2Guardrails.targets`（编译时自动检查）、`claude-agents/sts2-tester.md`（实机测试子代理）、`sts2mcp.mcp.json`（STS2MCP 的 MCP 配置示例） |
 
@@ -86,7 +86,7 @@ skill、模板和检查脚本的提示信息是中文写的；规则名和 C# AP
 python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py check
 ```
 
-有「错误」时退出码为 1，`--strict` 时「警告」也算失败，`--json` 输出机器可读结果。
+有「错误」时退出码为 1，`--strict` 时「警告」也算失败，`--json` 输出机器可读结果。配置写错、源码目录不存在或没有任何 `.cs` 文件时退出码为 2，不会当成通过。
 
 发布一个版本后，记录当前所有模型类和存档字段：
 
@@ -95,6 +95,8 @@ python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py snapshot
 ```
 
 把生成的 `guardrails-ids.json` 提交进仓库。之后谁改了已发布模型的类名、命名空间，或删了 `[SavedProperty]`，`check` 都会报错。
+
+新清单会丢掉旧清单里的内容时，`snapshot` 拒绝写入并列出丢了什么；确认这些从未发布过，再加 `--allow-removals`。
 
 配置里的 `"framework"` 取 `"ritsulib"`（默认）、`"baselib"` 或 `"harmony"`，决定补丁类、登记写法和 ID 清单的识别方式。
 
@@ -154,7 +156,7 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 
 #### 5. CI
 
-`templates/guardrails-ci.yml` 复制到模组仓库的 `.github/workflows/`，把 `<owner>` 换成本仓库所在的账号。
+`templates/guardrails-ci.yml` 复制到模组仓库的 `.github/workflows/`，把 `<owner>` 换成本仓库所在的账号。它把本仓库检出到模组目录下的 `.guardrails`，检查时会自动跳过。
 
 #### 6. Windows 开发者
 
@@ -171,13 +173,14 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 - **分工**：[STS2MCP](https://github.com/Gennadiyev/STS2MCP) 负责读状态（遗物 id 和显示的计数、生命、金币、能力、战斗中的手牌和敌人）和操作（打牌、选路线、事件、商店、奖励，联机用 `mp_` 工具）；游戏自带控制台（`~`，需要 `full_console`）负责布置场景（`relic add`、`card`、`gold`、`fight`、`event`）；`tools/gamelog.py` 负责截日志。STS2MCP 读不到日志、存档字段和隐藏计数，这些靠模组自己打日志。
 - **交接模板** `templates/real-game-handoff.md` 的每条用例分成「准备（控制台）」「操作（STS2MCP）」「正确结果（状态字段或日志原文）」三栏，回报模板要求写明 STS2MCP 版本。
 - **版本**：STS2MCP 官方发布可能落后于游戏版本（写这段时官方发布针对 v0.107，较新版本的修复还在社区分支里）。测试者用哪个版本由测试者决定，回报里写明即可。
-- **本机有游戏的开发者**：用 `sts2-verify` skill 一条龙完成：冷检查（静态检查、编译）→ 写测试计划 → 部署后用 `tools/sts2_preflight.py` 预检 → 派 `sts2-tester` 子代理用 STS2MCP 实测 → 主会话截日志、写回报、逐条复核，整理成「确认的问题 / 存疑 / 环境问题」和下一步方向。准备：把 `templates/claude-agents/sts2-tester.md` 复制到模组仓库的 `.claude/agents/`，`skills/sts2mcp-tester` 装进 skills 目录，按 `templates/sts2mcp.mcp.json` 把 STS2MCP 接入 Claude Code。子代理只拿到 STS2MCP 和只读工具，改不了代码；需要人在游戏控制台输入命令时，它停下回报 `BLOCKED:`，主会话转给你，做完后让它接着测。
-- **日志**：Windows 上一般在 `%APPDATA%\SlayTheSpire2\logs\godot.log`。`gamelog.py mark` 记行号，`since <行号>` 截取，`errors --since <行号>` 只看错误行。脱敏只覆盖 Steam ID 和用户目录名，分享前仍要看一眼。
+- **本机有游戏的开发者**：用 `sts2-verify` skill 一条龙完成：冷检查（静态检查、编译）→ 写测试计划 → 部署后用 `tools/sts2_preflight.py` 预检 → 逐条派 `sts2-tester` 子代理用 STS2MCP 实测 → 主会话截日志、写回报、逐条复核，整理成「确认的问题 / 存疑 / 环境问题」和下一步方向。准备：把 `templates/claude-agents/sts2-tester.md` 复制到模组仓库的 `.claude/agents/`，`skills/sts2mcp-tester` 装进 skills 目录，按 `templates/sts2mcp.mcp.json` 把 STS2MCP 接入 Claude Code。子代理只拿到 STS2MCP 和只读工具，改不了代码；需要人在游戏控制台输入命令时，它停下回报 `BLOCKED:`，主会话转给你，做完后让它接着测。
+- **日志**：Windows 上一般在 `%APPDATA%\SlayTheSpire2\logs\godot.log`。每条用例开始和结束各跑一次 `gamelog.py mark`，再用 `since <开始标记> --until <结束标记>` 截取，`errors --since … --until …` 只看错误行。脱敏只覆盖 Steam ID 和用户目录名，分享前仍要看一眼。
 
 ### 检查规则
 
 | 规则 | 默认 | 适用框架 | 说明 |
 |---|---|---|---|
+| `source-parse` | error | 全部 | `.cs` 文件的花括号不配对，扫描结果不可信 |
 | `loc-parse` | error | 全部 | 本地化 JSON 解析失败或某种语言缺表 |
 | `loc-keys` | error | 全部 | 各语言同一张表的键不一致 |
 | `loc-bbcode` | error | 全部 | BBCode 标签不配对 |
@@ -188,19 +191,19 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 | `patch-ungated` | warn | BaseLib / Harmony | `[HarmonyPatch]` 类没有 guardrails 分类：不受功能表管理，失败只记日志 |
 | `patch-double-install` | error | BaseLib / Harmony | 已登记的补丁类还会被批量安装调用再装一次（模组任何地方调了 `PatchAll`，或已登记的类缺分类而模组又调了 `TryPatchAll` / `PatchAllUncategorized`） |
 | `baselib-pool-missing` | error | BaseLib | `CustomCardModel` / `CustomRelicModel` / `CustomPotionModel` 的非抽象子类，自身和工程内祖先都没有 `[Pool]` |
-| `baselib-saved-field` | error | BaseLib | `SavedSpireField` 不是静态字段、存档键重复，或名字不是字符串字面量 / `nameof` |
+| `baselib-saved-field` | error | BaseLib | `SavedSpireField` 不是静态字段、存档键重复，或名字读不出来（要写成字符串字面量、`nameof` 或 `const string`） |
 | `nondeterministic-random` | error | 全部 | `System.Random`：联机各端结果不同 |
 | `melted-relic-lookup` | warn | 全部 | `GetRelic<T>()` 可能命中已融化的副本 |
-| `async-void-hook` | error | 全部 | `async void` 补丁方法：Harmony 不会等待它 |
+| `async-void-hook` | error | 全部 | `async void` 补丁方法（按约定名称，或带 `[HarmonyPostfix]` 等特性）：Harmony 不会等待它 |
 | `static-state` | warn | 全部 | 可变静态字段没有登记到 `RunScope` |
 | `empty-catch` | warn | 全部 | 空 catch |
-| `id-manifest` | error | 全部 | 已发布模型被改名或删除，或 `[SavedProperty]` 被删除。BaseLib 模式下 `ICustomModel` 类按 BaseLib 的规则（`[CustomID]` 的值，否则「根命名空间-类名」；真实 ID 用的是由类名推导的条目名，改类名同样会被发现）记录，并记录 `SavedSpireField` 键；清单里记着用的是哪种方案，方案对不上时 `check` 会报错，重新 `snapshot` 即可 |
+| `id-manifest` | error | 全部 | 已发布模型被改名或删除，`[SavedProperty]` 被删除，两个模型 ID 相同，或 `[CustomID]` 的值读不出来。BaseLib 模式下 `ICustomModel` 类按 BaseLib 的规则（`[CustomID]` 的值，否则「根命名空间-类名」；真实 ID 用的是由类名推导的条目名，改类名同样会被发现）记录，并记录 `SavedSpireField` 键；清单里记着用的是哪种方案，方案对不上时 `check` 会报错，重新 `snapshot` 即可 |
 
 级别可以在 `guardrails.json` 的 `rules` 里改成 `error` / `warn` / `off`。
 
 ### 已知局限
 
-- 检查脚本用正则，不是真正的 C# 解析器。先去掉注释和字符串再匹配，误报不多，但不保证没有。
+- 检查脚本不是完整的 C# 解析器，只认规则需要的结构：注释、字符串和插值、命名空间、类声明（含 partial 和主构造函数）、特性。认不出来的写法会报错，不会当作没问题；`#if` / `#else` 两个分支各写一遍类声明时只看第一个分支。
 - `static-state` 按文件判断：清理登记写在别的文件里时会误报。建议把 `RunScope.Register` 和字段放在同一个文件。
 - `id-manifest` 在 RitsuLib 模式下记录「命名空间.类名」，只覆盖本工程内继承链能追到 `model_roots` 的非抽象类。用 RitsuLib 自定义了 ID 的模型，改名时请另行核对。
 - BaseLib 对不实现 `ICustomModel` 的类（继承原版模型的类）会按原版条目名推导 ID，检查脚本无法还原，只能保守地按完整类名记录。
@@ -210,7 +213,8 @@ Harmony 补丁类用 `HookSpec.Harmony(typeof(X))` 登记，参数是 `Type` 而
 ### 开发
 
 ```bash
-python3 -I -m unittest discover -s tests       # 检查脚本、gamelog、预检的自测
+python3 -I -m unittest discover -s tests       # 检查脚本、gamelog、预检、下载脚本的自测
+dotnet run -c Release --project tests/csharp   # C# 部分的行为自测：替身接口，不需要游戏
 python3 -I tools/guardrails.py check --strict  # 用自己检查自己：Core + RitsuLib 适配 + sample/
 python3 -I tools/guardrails.py check --strict --config sample-baselib/guardrails.json  # Core + Harmony 适配 + sample-baselib/
 tools/build.sh sample                          # 编译 RitsuLib 示例模组
@@ -300,8 +304,8 @@ Two rules run through the whole loop: **nothing goes to the real game until the 
 | `src/Guardrails/Harmony/` | Harmony / BaseLib adapter: `HookSpec.Harmony(typeof(X))`, `GuardrailsHarmony.Category`, `GuardrailsHarmony.RunScopeFeature()` |
 | `sample/` | RitsuLib sample mod (Core + RitsuLib) showing how to use each class; also proves the source compiles |
 | `sample-baselib/` | BaseLib sample mod (Core + Harmony) |
-| `tools/gamelog.py` | For real-game testers: cut the game's `godot.log` per test case, with Steam IDs and OS user names removed |
-| `tools/sts2_preflight.py` | Pre-test check: is the deployed DLL the one just built, was it replaced after the game started, is STS2MCP reachable, did the mod load |
+| `tools/gamelog.py` | For real-game testers: cut the game's `godot.log` per test case (one mark before, one after), with Steam IDs and OS user names removed |
+| `tools/sts2_preflight.py` | Pre-test check: is the deployed DLL the one just built, is that build the one running, does STS2MCP belong to this game, did the mod load |
 | `skills/` | Skills for Claude Code and other agents: `sts2-mod-guardrails`, `real-game-handoff` (write a handoff), `sts2mcp-tester` (run a handoff with STS2MCP), `sts2-verify` (game on this machine: cold checks, then a subagent tests in the real game) |
 | `templates/` | `AGENTS.md`, patch register, real-game handoff, checker config (`guardrails.json` for RitsuLib, `guardrails-baselib.json` for BaseLib), CI workflow, `Sts2Guardrails.targets` (check on every build), `claude-agents/sts2-tester.md` (real-game test subagent), `sts2mcp.mcp.json` (example MCP config for STS2MCP) |
 
@@ -317,7 +321,7 @@ Copy `templates/guardrails.json` (RitsuLib mods) or `templates/guardrails-baseli
 python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py check
 ```
 
-The exit code is 1 when there are errors. `--strict` also fails on warnings; `--json` prints machine-readable output.
+The exit code is 1 when there are errors. `--strict` also fails on warnings; `--json` prints machine-readable output. A broken config, a missing source folder or one without any `.cs` file gives exit code 2, never a pass.
 
 After each release, record all model classes and saved fields:
 
@@ -326,6 +330,8 @@ python3 -I path/to/sts2-mod-guardrails/tools/guardrails.py snapshot
 ```
 
 Commit the generated `guardrails-ids.json`. From then on, `check` reports an error whenever someone renames or moves a released model, or deletes a `[SavedProperty]`.
+
+If the new manifest would lose anything the old one has, `snapshot` refuses to write and lists what is missing. Add `--allow-removals` only when those were never released.
 
 The config key `"framework"` is `"ritsulib"` (default), `"baselib"` or `"harmony"`; it decides how patch classes, registrations and the ID manifest are recognized.
 
@@ -385,7 +391,7 @@ Copy the `AGENTS.md` template to your mod repository root and adapt it.
 
 #### 5. CI
 
-Copy `templates/guardrails-ci.yml` into your mod repository's `.github/workflows/` and replace `<owner>` with the account hosting this repository.
+Copy `templates/guardrails-ci.yml` into your mod repository's `.github/workflows/` and replace `<owner>` with the account hosting this repository. It checks this repository out to `.guardrails` inside your mod; the checker skips that folder automatically.
 
 #### 6. Windows developers
 
@@ -402,13 +408,14 @@ The agent writing code often has no game. The workflow here: the coding side wri
 - **Who does what**: [STS2MCP](https://github.com/Gennadiyev/STS2MCP) reads state (relic ids and displayed counters, HP, gold, powers, hand and enemies in combat) and acts (play cards, map, events, shop, rewards; `mp_` tools in multiplayer). The game's own console (`~`, needs `full_console`) sets up scenarios (`relic add`, `card`, `gold`, `fight`, `event`). `tools/gamelog.py` cuts logs. STS2MCP cannot read logs, saved fields or hidden counters; the mod has to log those itself.
 - **Handoff template**: in `templates/real-game-handoff.md` each case has "setup (console)", "steps (STS2MCP)" and "expected (state fields or log lines)" columns; the report template asks for the STS2MCP version.
 - **Versions**: official STS2MCP releases can lag behind the game (at the time of writing the release targets v0.107 and fixes for newer builds live in community branches). The tester picks the build and states it in the report.
-- **Developers with the game on their machine**: the `sts2-verify` skill runs the whole loop: cold checks (static checker, build) → test plan → deploy and run `tools/sts2_preflight.py` → a `sts2-tester` subagent tests in the game through STS2MCP → the main session cuts logs, writes the report, reviews each result and sorts them into confirmed issues / unclear / environment problems with next steps. Setup: copy `templates/claude-agents/sts2-tester.md` into your mod repository's `.claude/agents/`, install `skills/sts2mcp-tester`, and connect STS2MCP to Claude Code following `templates/sts2mcp.mcp.json`. The subagent only gets STS2MCP and read-only tools, so it cannot change code; when a step needs a person to type a game console command, it stops with `BLOCKED:`, the main session asks you, and the same subagent resumes afterwards.
-- **Logs**: on Windows usually `%APPDATA%\SlayTheSpire2\logs\godot.log`. `gamelog.py mark` records the line count, `since <line>` cuts from there, `errors --since <line>` shows only errors. Redaction covers Steam IDs and user-folder names only; review before sharing.
+- **Developers with the game on their machine**: the `sts2-verify` skill runs the whole loop: cold checks (static checker, build) → test plan → deploy and run `tools/sts2_preflight.py` → a `sts2-tester` subagent tests case by case in the game through STS2MCP → the main session cuts logs, writes the report, reviews each result and sorts them into confirmed issues / unclear / environment problems with next steps. Setup: copy `templates/claude-agents/sts2-tester.md` into your mod repository's `.claude/agents/`, install `skills/sts2mcp-tester`, and connect STS2MCP to Claude Code following `templates/sts2mcp.mcp.json`. The subagent only gets STS2MCP and read-only tools, so it cannot change code; when a step needs a person to type a game console command, it stops with `BLOCKED:`, the main session asks you, and the same subagent resumes afterwards.
+- **Logs**: on Windows usually `%APPDATA%\SlayTheSpire2\logs\godot.log`. run `gamelog.py mark` before and after each case, then cut with `since <start mark> --until <end mark>`; `errors --since … --until …` shows only errors. Redaction covers Steam IDs and user-folder names only; review before sharing.
 
 ### Rules
 
 | Rule | Default | Framework | Meaning |
 |---|---|---|---|
+| `source-parse` | error | all | Unbalanced braces in a `.cs` file, so the scan cannot be trusted |
 | `loc-parse` | error | all | A localization JSON fails to parse, or a language is missing a table |
 | `loc-keys` | error | all | Languages disagree on the keys of a table |
 | `loc-bbcode` | error | all | Unpaired BBCode tags |
@@ -419,19 +426,19 @@ The agent writing code often has no game. The workflow here: the coding side wri
 | `patch-ungated` | warn | BaseLib / Harmony | A `[HarmonyPatch]` class without the guardrails category: not managed by the feature table, failure only logs |
 | `patch-double-install` | error | BaseLib / Harmony | A registered patch class would also be installed by a bulk call (the mod calls `PatchAll` anywhere, or a registered class lacks the category while the mod calls `TryPatchAll` / `PatchAllUncategorized`) |
 | `baselib-pool-missing` | error | BaseLib | A non-abstract subclass of `CustomCardModel` / `CustomRelicModel` / `CustomPotionModel` with no `[Pool]` on itself or an in-project ancestor |
-| `baselib-saved-field` | error | BaseLib | A `SavedSpireField` that is not static, has a duplicate save key, or whose name is not a string literal / `nameof` |
+| `baselib-saved-field` | error | BaseLib | A `SavedSpireField` that is not static, has a duplicate save key, or whose name cannot be read (use a string literal, `nameof` or a `const string`) |
 | `nondeterministic-random` | error | all | `System.Random`: peers compute different results |
 | `melted-relic-lookup` | warn | all | `GetRelic<T>()` may return a melted copy |
-| `async-void-hook` | error | all | `async void` patch method: Harmony does not wait for it |
+| `async-void-hook` | error | all | `async void` patch method (by conventional name or by `[HarmonyPostfix]` etc.): Harmony does not wait for it |
 | `static-state` | warn | all | Mutable static field not registered with `RunScope` |
 | `empty-catch` | warn | all | Empty catch block |
-| `id-manifest` | error | all | A released model was renamed or removed, or a `[SavedProperty]` was deleted. In BaseLib mode, `ICustomModel` classes are keyed by BaseLib's rule (the `[CustomID]` value, else `ROOTNS-ClassName`; the real ID uses the snake-case entry derived from the class name, so a class rename is still caught) and `SavedSpireField` keys are recorded too; the manifest stores which scheme it used, and `check` reports a mismatch (re-run `snapshot`) |
+| `id-manifest` | error | all | A released model was renamed or removed, a `[SavedProperty]` was deleted, two models share an ID, or a `[CustomID]` value cannot be read. In BaseLib mode, `ICustomModel` classes are keyed by BaseLib's rule (the `[CustomID]` value, else `ROOTNS-ClassName`; the real ID uses the snake-case entry derived from the class name, so a class rename is still caught) and `SavedSpireField` keys are recorded too; the manifest stores which scheme it used, and `check` reports a mismatch (re-run `snapshot`) |
 
 Change the level of any rule under `rules` in `guardrails.json`: `error`, `warn` or `off`.
 
 ### Known limitations
 
-- The checker uses regular expressions, not a real C# parser. It strips comments and strings first, so false positives are rare but possible.
+- The checker is not a full C# parser. It understands only what the rules need: comments, strings and interpolation, namespaces, class declarations (including partial classes and primary constructors) and attributes. Code it cannot read is reported as an error, not treated as fine. When `#if` / `#else` branches each declare the class header, only the first branch is read.
 - `static-state` works per file: if the cleanup is registered in another file, you get a false positive. Keep `RunScope.Register` in the same file as the field.
 - In RitsuLib mode `id-manifest` records `Namespace.Class` for non-abstract classes whose inheritance chain inside the project reaches one of `model_roots`. If you customized a model's ID through RitsuLib, double-check renames yourself.
 - For classes that do not implement `ICustomModel` (subclasses of vanilla models), BaseLib derives the ID from the vanilla entry; the checker cannot reproduce that and treats them conservatively by full class name.
@@ -441,7 +448,8 @@ Change the level of any rule under `rules` in `guardrails.json`: `error`, `warn`
 ### Development
 
 ```bash
-python3 -I -m unittest discover -s tests       # checker, gamelog and preflight self-tests
+python3 -I -m unittest discover -s tests       # checker, gamelog, preflight and download-script self-tests
+dotnet run -c Release --project tests/csharp   # behaviour tests for the C# part: stub interfaces, no game needed
 python3 -I tools/guardrails.py check --strict  # self-check: Core + RitsuLib adapter + sample/
 python3 -I tools/guardrails.py check --strict --config sample-baselib/guardrails.json  # Core + Harmony adapter + sample-baselib/
 tools/build.sh sample                          # build the RitsuLib sample mod

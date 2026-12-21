@@ -4,13 +4,65 @@
 
 - 新增 `sts2-verify` skill：本机有游戏和 STS2MCP 的开发者，冷检查之后派 `sts2-tester` 子代理实机检查，主会话截日志、写回报、复核并整理下一步方向。
 - 新增子代理定义模板 `templates/claude-agents/sts2-tester.md`（只给 STS2MCP 和只读工具）和 STS2MCP 的 MCP 配置示例 `templates/sts2mcp.mcp.json`。
-- 新增 `tools/sts2_preflight.py`：开测前检查部署的 DLL 是否为刚编译的版本、是否在游戏启动后才被替换、STS2MCP 是否可连、模组是否加载。
+- 新增 `tools/sts2_preflight.py`：开测前检查部署的 DLL 是否为刚编译的版本、游戏里跑的是不是这一版（比对 `Guardrails.Init` 写进日志的构建标识）、STS2MCP 是否可连且与日志一致、模组是否加载。没有证据的项目标「未验证」，不算通过。
 - `sts2mcp-tester` skill 增加「作为子代理运行时」一节和固定的结果格式。
+
+审核后的修复。共同主题：检查、安装、预检遇到看不懂或没装上的情况时要报出来，不能当作通过。
+
+**升级后可能要改的地方**
+- 配置里写错的规则级别、规则名和键名现在是错误（退出码 2）。以前 `"warning"` 这样的级别在 JSON 和 MSBuild 输出里会被当成通过。
+- `snapshot` 会丢掉旧清单里的内容、源码目录不存在、或源码里有读不准的地方时，拒绝写入。确实要删时加 `--allow-removals`。
+- `gamelog.py mark` 现在打印标记（`字节位置:行数:校验值`）而不是行号；`since` / `errors` 仍然接受行号，新增 `--until`。
+- `Features.InstallAll` 抛异常之后，`IsRelicActive` 和 `IsEnabled` 一律返回 false（以前遗物照样进掉落池）；还没调用时 `IsRelicActive` 也返回 false。
+- RitsuLib 补丁只要有目标没装上，就算失败并回滚，包括 `IsCritical` 为 false 的；标了 `IgnoreIfMissing` 的目标可以缺，但不能一个都没装上。
+- 两个不同的动态补丁不能共用一个 `TOwner`，会直接抛异常。以前后一个会沿用前一个的安装结果。
+- `LegacyIdRegistration.Verify()` 的返回值包含注册失败的模型。
+
+**检查脚本**
+- 能识别 partial 类、主构造函数、嵌套命名空间、using 别名；重复的模型 ID 会报错；注释掉的 `[CustomID]` 不再生效。
+- `SavedSpireField` 的名字按构造函数参数读取，不会再被默认值或注释里的字符串干扰。
+- 能查到插值字符串里的 `System.Random`、`Random r = new()`，以及带 `[HarmonyPostfix]` 等特性、名字任意的 `async void`。
+- 按文档接入的模组不再误报：识别功能表里的 `RunScopeFeature()` 调用，自动跳过模组目录里的护栏仓库本身。
+
+**其他**
+- 两个示例：去掉加锁前的 `Reset`（那样重叠触发一个也拦不住），await 之后先确认对局没换再写状态。
+- `HookLatch` 释放后不再在执行上下文里留下数据。
+- 脱敏能识别紧挨着中文或下划线的 Steam ID，报错信息里的路径也会处理。
+- `gamelog.py` 和预检逐行读取日志，内存占用不随日志变大。
+- `env.sh` / `env.ps1`：同时运行或中途被杀时不会再用到半成品；下载失败时 `build.sh` / `build.ps1` 直接停下。
+- `env.ps1` / `build.ps1` 加了 BOM。v0.1.0 的 `build.ps1` 在 Windows PowerShell 5.1 上解析不了中文，跑不起来。
+- 新增 C# 行为自测（`tests/csharp`，替身接口）；CI 增加 Windows PowerShell 5.1 的步骤。
 
 - New `sts2-verify` skill: for developers with the game and STS2MCP locally, runs cold checks, then a `sts2-tester` subagent tests in the real game; the main session cuts logs, writes the report, reviews it and lists next steps.
 - New subagent template `templates/claude-agents/sts2-tester.md` (STS2MCP and read-only tools only) and example MCP config `templates/sts2mcp.mcp.json`.
-- New `tools/sts2_preflight.py`: checks that the deployed DLL is the one just built and was not replaced after the game started, that STS2MCP is reachable and that the mod loaded.
+- New `tools/sts2_preflight.py`: checks that the deployed DLL is the one just built, that this build is the one running (by the build ID `Guardrails.Init` writes to the log), that STS2MCP is reachable and matches the log, and that the mod loaded. Anything without evidence is reported as unverified, not as a pass.
 - `sts2mcp-tester` gains a "running as a subagent" section with a fixed result format.
+
+Fixes from an audit. Common theme: when the checker, the patch installer or the preflight meets something it cannot read or that did not install, it says so instead of passing.
+
+**May need changes on your side**
+- Invalid rule levels, rule names and config keys are now errors (exit code 2). A level such as `"warning"` used to pass in JSON and MSBuild output.
+- `snapshot` refuses to write when it would lose recorded entries, when the source folder is missing, or when some source cannot be read reliably. Use `--allow-removals` when you really mean to drop entries.
+- `gamelog.py mark` prints a mark (`byte offset:lines:checksum`) instead of a line number; `since` / `errors` still accept line numbers and gain `--until`.
+- After `Features.InstallAll` throws, `IsRelicActive` and `IsEnabled` always return false (relics used to stay in the pool). `IsRelicActive` is also false before `InstallAll` is called.
+- A RitsuLib patch fails and rolls back if any target was not installed, including with `IsCritical` false. Targets marked `IgnoreIfMissing` may be absent, but not all of them.
+- Two different dynamic patches may not share a `TOwner`; this now throws. The second one used to inherit the first one's result.
+- `LegacyIdRegistration.Verify()` counts models that failed to register.
+
+**Checker**
+- Understands partial classes, primary constructors, nested namespaces and using aliases; reports duplicate model IDs; ignores commented-out `[CustomID]`.
+- Reads `SavedSpireField` names from the constructor argument, no longer confused by strings in default values or comments.
+- Finds `System.Random` inside interpolated strings, `Random r = new()`, and `async void` patch methods of any name marked with `[HarmonyPostfix]` and the like.
+- No more false errors for mods set up as documented: it recognizes `RunScopeFeature()` calls and skips its own repository inside the mod folder.
+
+**Other**
+- Both samples: no `Reset` right before taking the latch (that let every overlapping trigger through), and the run is checked again after `await` before writing state.
+- `HookLatch` leaves nothing in the execution context after release.
+- Redaction handles Steam IDs next to CJK characters or underscores, and paths in error messages.
+- `gamelog.py` and the preflight stream the log, so memory use does not grow with it.
+- `env.sh` / `env.ps1`: parallel or killed runs no longer leave a partial package in use; `build.sh` / `build.ps1` stop when a download fails.
+- `env.ps1` / `build.ps1` now have a BOM. v0.1.0's `build.ps1` could not be parsed by Windows PowerShell 5.1 at all.
+- New C# behaviour tests (`tests/csharp`, stub interfaces); CI also runs Windows PowerShell 5.1.
 
 ## v0.1.0 — 2026-12-19
 

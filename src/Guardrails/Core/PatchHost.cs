@@ -16,10 +16,14 @@ internal sealed partial class HookSpec
 {
 	private readonly Func<bool> _install;
 
-	private HookSpec(Type patchType, Func<bool> install)
+	// 安装内容完全由补丁类决定时，填适配方式的名字；由回调决定时（动态补丁）为 null。
+	private readonly string? _staticKind;
+
+	private HookSpec(Type patchType, Func<bool> install, string? staticKind = null)
 	{
 		PatchType = patchType;
 		_install = install;
+		_staticKind = staticKind;
 	}
 
 	public Type PatchType { get; }
@@ -27,6 +31,14 @@ internal sealed partial class HookSpec
 	public string Name => PatchType.Name;
 
 	internal bool Install() => _install();
+
+	/// <summary>
+	/// 两份登记装的是不是同一个东西。同一个补丁类写两次 <c>Of&lt;T&gt;()</c> 是同一个；
+	/// 动态补丁的内容在回调里，比不出来，所以只有同一个 HookSpec 对象才算。多个功能共用动态补丁时，先存成变量再各自引用。
+	/// </summary>
+	internal bool IsSameAs(HookSpec other)
+		=> ReferenceEquals(this, other)
+			|| (PatchType == other.PatchType && _staticKind != null && _staticKind == other._staticKind);
 }
 
 /// <summary>
@@ -35,16 +47,21 @@ internal sealed partial class HookSpec
 /// </summary>
 internal static class PatchHost
 {
-	private static readonly Dictionary<Type, bool> Installed = new();
+	private static readonly Dictionary<Type, (HookSpec Hook, bool Ok)> Installed = new();
 
-	public static bool IsInstalled(Type patchType) => Installed.TryGetValue(patchType, out bool ok) && ok;
+	public static bool IsInstalled(Type patchType) => Installed.TryGetValue(patchType, out var entry) && entry.Ok;
 
-	public static int InstalledCount => Installed.Count(kv => kv.Value);
+	public static int InstalledCount => Installed.Count(kv => kv.Value.Ok);
 
 	public static bool Install(HookSpec hook)
 	{
-		if (Installed.TryGetValue(hook.PatchType, out bool existing))
-			return existing;
+		if (Installed.TryGetValue(hook.PatchType, out var existing))
+		{
+			// 结果按补丁类记录。两个不同的补丁共用一个类时，不能把前一个的结果当成后一个的。
+			return existing.Hook.IsSameAs(hook)
+				? existing.Ok
+				: throw new InvalidOperationException($"{hook.PatchType} 已经用另一份 HookSpec 安装过：每个动态补丁用自己的 TOwner 类");
+		}
 		bool ok;
 		try
 		{
@@ -55,7 +72,7 @@ internal static class PatchHost
 			Guardrails.Logger.Error($"补丁 {hook.Name} 安装异常：{ex}");
 			ok = false;
 		}
-		Installed[hook.PatchType] = ok;
+		Installed[hook.PatchType] = (hook, ok);
 		if (!ok)
 		{
 			Guardrails.Logger.Error($"补丁 {hook.Name} 未能安装（目标方法可能因游戏更新而改名或改签名），把它列为必需依赖的功能会停用。");

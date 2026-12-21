@@ -17,6 +17,13 @@ jobs:
           dotnet-version: '9.0.x'
       - name: 检查脚本自测
         run: python -I -m unittest discover -s tests
+      - name: 下载脚本自测（Windows PowerShell 5.1）
+        if: runner.os == 'Windows'
+        env:
+          STS2_TEST_PWSH: powershell
+        run: python -I -m unittest discover -s tests -p test_env.py
+      - name: C# 行为自测（替身接口，不需要游戏）
+        run: dotnet run -c Release --project tests/csharp
       - name: 用自己检查自己
         run: python -I tools/guardrails.py check --strict
       - name: 检查 BaseLib 示例（独立配置）
@@ -33,4 +40,10 @@ jobs:
           tools/build.ps1 sample
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           tools/build.ps1 sample-baselib
+          exit $LASTEXITCODE
+      - name: 编译示例模组（Windows PowerShell 5.1）
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          tools/build.ps1 sample
           exit $LASTEXITCODE

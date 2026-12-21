@@ -1,6 +1,6 @@
-# 在 Windows（也兼容 macOS / Linux 的 PowerShell 7）上不装游戏也能编译 STS2 模组的工具链。
+﻿# 在 Windows（也兼容 macOS / Linux 的 PowerShell 7）上不装游戏也能编译 STS2 模组的工具链。
 # 与 tools/env.sh 行为一致、环境变量同名，两边的缓存目录可以互相复用。
-# 用法：. tools/env.ps1   （注意前面的点和空格，必须 dot-source；缺什么下载什么，已有的直接复用）
+# 用法：. tools/env.ps1   （注意前面的点和空格，必须 dot-source；缺什么下载什么，已有的直接复用；必需的东西没下载成功时抛异常）
 # 兼容 Windows PowerShell 5.1 与 PowerShell 7，所以不用 ??、三元运算符、&&。
 #
 # 放在哪里：Windows 默认 $env:LOCALAPPDATA\sts2-mod-tools，其他系统 ~/.cache/sts2-mod-tools，可用 STS2_TOOLS_ROOT 改。
@@ -33,7 +33,7 @@ if ($env:STS2_TOOLS_ROOT) {
 $env:STS2_TOOLS_ROOT = $ToolsRoot
 $env:STS2_REFLIB_VERSION = Get-EnvOr 'STS2_REFLIB_VERSION' '0.115.0'
 $env:RITSULIB_VERSION = Get-EnvOr 'RITSULIB_VERSION' '0.6.18'
-# BASELIB_VERSION：未设置 → 默认版本；显式设成空串 → 跳过 BaseLib（注：env.sh 用 :- ，空串也回落默认，这里按文档约定让空串真正跳过）
+# BASELIB_VERSION：未设置 → 默认版本；显式设成空串 → 跳过 BaseLib（与 env.sh 一致）
 if (-not (Test-Path Env:BASELIB_VERSION)) { $env:BASELIB_VERSION = '3.4.10' }
 $env:DOTNET_CHANNEL = Get-EnvOr 'DOTNET_CHANNEL' '9.0'
 
@@ -47,6 +47,48 @@ $env:DOTNET_CLI_UI_LANGUAGE = 'en'
 $env:DOTNET_CLI_HOME = Join-Path $ToolsRoot 'dotnethome'
 $env:NUGET_PACKAGES = Join-Path $ToolsRoot 'nuget'
 
+# 下载都先落到各自的临时目录，检查齐全后再改名到位。几个进程同时跑、或者中途被杀，
+# 别人看到的正式目录要么不存在，要么是完整的。同时跑时可能各下载一份，后到的直接用先到的。
+$script:Sts2Failed = @()
+
+# 目录里这些文件（或子目录）都在，文件不为空
+function Sts2-Ready([string]$Dir, [string[]]$Files) {
+	if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+	foreach ($f in $Files) {
+		$item = Get-Item -LiteralPath (Join-Path $Dir $f) -ErrorAction SilentlyContinue
+		if (-not $item -or $item.Length -eq 0) { return $false }
+	}
+	return $true
+}
+
+# 建一个临时目录，顺便清掉一天前残留的
+function Sts2-Tmp([string]$Parent) {
+	New-Item -ItemType Directory -Force -Path $Parent | Out-Null
+	Get-ChildItem -LiteralPath $Parent -Directory -Force -Filter '.tmp.*' |
+		Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+		ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+	$t = Join-Path $Parent ('.tmp.' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+	New-Item -ItemType Directory -Path $t | Out-Null
+	return $t
+}
+
+# 把准备好的目录改名到位。别的进程抢先了就用它的。
+function Sts2-Publish([string]$Tmp, [string]$From, [string]$Dir, [string[]]$Files) {
+	if (-not (Sts2-Ready $From $Files)) { throw "包里缺少 $($Files -join '、')" }
+	for ($i = 0; $i -lt 10; $i++) {
+		if (Sts2-Ready $Dir $Files) { return }
+		try {
+			# 以前留下的半成品先挪开。Directory.Move 在目标已存在时抛异常，不会像 Move-Item 那样嵌进去。
+			if (Test-Path -LiteralPath $Dir) { [IO.Directory]::Move($Dir, (Join-Path $Tmp "broken$i")) }
+			[IO.Directory]::Move($From, $Dir)
+			return
+		} catch {
+			Start-Sleep -Milliseconds 200   # 杀毒软件可能还占着刚解压的文件
+		}
+	}
+	throw "没能把下载好的文件放到 $Dir"
+}
+
 # 选 dotnet：优先系统自带的 9.x SDK
 $script:UseSystemDotnet = $false
 $sysDotnet = Get-Command dotnet -ErrorAction SilentlyContinue
@@ -55,91 +97,98 @@ if ($sysDotnet) {
 	if ($sdks -match '^9\.') { $script:UseSystemDotnet = $true }
 }
 $DotnetRoot = Join-Path $ToolsRoot 'dotnet'
-$DotnetExe = Join-Path $DotnetRoot $(if ($script:IsWin) { 'dotnet.exe' } else { 'dotnet' })
+$DotnetExeName = $(if ($script:IsWin) { 'dotnet.exe' } else { 'dotnet' })
 
 if (-not $script:UseSystemDotnet) {
-	if (-not (Test-Path -LiteralPath $DotnetExe)) {
+	$sdkFiles = @($DotnetExeName, 'sdk')
+	if (-not (Sts2-Ready $DotnetRoot $sdkFiles)) {
+		$tmp = $null
 		try {
-			$tmp = Join-Path $ToolsRoot 'tmp'
-			New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+			$tmp = Sts2-Tmp $ToolsRoot
+			$new = Join-Path $tmp 'sdk-new'
 			if ($script:IsWin) {
 				$inst = Join-Path $tmp 'dotnet-install.ps1'
 				Invoke-WebRequest -UseBasicParsing -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
-				& $inst -Channel $env:DOTNET_CHANNEL -InstallDir $DotnetRoot -NoPath | Out-Null
+				& $inst -Channel $env:DOTNET_CHANNEL -InstallDir $new -NoPath | Out-Null
 			} else {
 				$inst = Join-Path $tmp 'dotnet-install.sh'
 				Invoke-WebRequest -UseBasicParsing -Uri 'https://dot.net/v1/dotnet-install.sh' -OutFile $inst
-				& bash $inst --channel $env:DOTNET_CHANNEL --install-dir $DotnetRoot --no-path | Out-Null
+				& bash $inst --channel $env:DOTNET_CHANNEL --install-dir $new --no-path | Out-Null
+				if ($LASTEXITCODE -ne 0) { throw "dotnet-install.sh 退出码 $LASTEXITCODE" }
 			}
+			Sts2-Publish $tmp $new $DotnetRoot $sdkFiles
 		} catch {
-			[Console]::Error.WriteLine('env.ps1: .NET SDK 下载失败')
+			[Console]::Error.WriteLine("env.ps1: .NET SDK 下载失败：$_")
+			$script:Sts2Failed += '.NET SDK'
+		} finally {
+			if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 		}
 	}
 	$env:DOTNET_ROOT = $DotnetRoot
 	$env:PATH = $DotnetRoot + $script:PathSep + $env:PATH
 }
 
-# 下载并解开一个 NuGet 包到 $STS2_TOOLS_ROOT\pkgs\<小写id>_<version>（与 env.sh 同名）。失败时删掉半成品，下次重试。
-function Sts2-FetchPkg([string]$Id, [string]$Version) {
+# 下载并解开一个 NuGet 包到 $STS2_TOOLS_ROOT\pkgs\<小写id>_<version>（与 env.sh 同名）。
+# 必需文件用来确认包是对的，也用来识别旧版脚本留下的半成品。
+function Sts2-FetchPkg([string]$Id, [string]$Version, [string]$Required) {
 	$lid = $Id.ToLowerInvariant()
 	$d = Join-Path $ToolsRoot "pkgs/${lid}_$Version"
-	if (Test-Path -LiteralPath $d) { return $true }
-	$nupkg = "$d.nupkg"
-	$zip = "$d.zip"   # 5.1 的 Expand-Archive 只认 .zip 扩展名，所以复制一份
+	if (Sts2-Ready $d @($Required)) { return }
+	$tmp = $null
 	try {
-		New-Item -ItemType Directory -Force -Path $d | Out-Null
-		Invoke-WebRequest -UseBasicParsing -Uri "https://api.nuget.org/v3-flatcontainer/$lid/$Version/$lid.$Version.nupkg" -OutFile $nupkg
-		Copy-Item -LiteralPath $nupkg -Destination $zip -Force
-		Expand-Archive -LiteralPath $zip -DestinationPath $d -Force
-		return $true
+		$tmp = Sts2-Tmp (Join-Path $ToolsRoot 'pkgs')
+		$zip = Join-Path $tmp 'pkg.zip'   # 5.1 的 Expand-Archive 只认 .zip 扩展名
+		Invoke-WebRequest -UseBasicParsing -Uri "https://api.nuget.org/v3-flatcontainer/$lid/$Version/$lid.$Version.nupkg" -OutFile $zip
+		$out = Join-Path $tmp 'out'
+		Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
+		Sts2-Publish $tmp $out $d @($Required)
 	} catch {
-		Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
-		[Console]::Error.WriteLine("env.ps1: 下载 $Id $Version 失败")
-		return $false
+		[Console]::Error.WriteLine("env.ps1: 下载 $Id $Version 失败：$_")
+		$script:Sts2Failed += "$Id $Version"
 	} finally {
-		Remove-Item -LiteralPath $nupkg, $zip -Force -ErrorAction SilentlyContinue
+		if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 	}
 }
 
-[void](Sts2-FetchPkg 'lamali.StS2.RefLib' $env:STS2_REFLIB_VERSION)
-[void](Sts2-FetchPkg 'STS2.RitsuLib' $env:RITSULIB_VERSION)
+Sts2-FetchPkg 'lamali.StS2.RefLib' $env:STS2_REFLIB_VERSION 'ref/net9.0/sts2.dll'
+Sts2-FetchPkg 'STS2.RitsuLib' $env:RITSULIB_VERSION 'lib/net9.0/STS2-RitsuLib.dll'
 $env:STS2_REF_DIR = Join-Path $ToolsRoot "pkgs/lamali.sts2.reflib_$($env:STS2_REFLIB_VERSION)/ref/net9.0"
 $env:RITSULIB_DIR = Join-Path $ToolsRoot "pkgs/sts2.ritsulib_$($env:RITSULIB_VERSION)/lib/net9.0"
 # BaseLib（Alchyr.Sts2.BaseLib）：只在编译 BaseLib 模组时需要，设 BASELIB_VERSION= 可跳过。
 $env:BASELIB_DIR = ''
 if ($env:BASELIB_VERSION) {
-	[void](Sts2-FetchPkg 'Alchyr.Sts2.BaseLib' $env:BASELIB_VERSION)
+	Sts2-FetchPkg 'Alchyr.Sts2.BaseLib' $env:BASELIB_VERSION 'lib/net9.0/BaseLib.dll'
 	$env:BASELIB_DIR = Join-Path $ToolsRoot "pkgs/alchyr.sts2.baselib_$($env:BASELIB_VERSION)/lib/net9.0"
 }
 
-# 可选：下载 GitHub 源码 zip 包作只读参考。用法：Sts2-FetchSrc <目录名> <zip 地址>
+# 可选：下载 GitHub 源码 zip 包作只读参考。用法：Sts2-FetchSrc <目录名> <zip 地址>。失败只提示，不影响编译。
 function Sts2-FetchSrc([string]$Name, [string]$Url) {
 	$d = Join-Path $ToolsRoot "src/$Name"
-	if (Test-Path -LiteralPath $d) { return $true }
-	$zip = "$d.zip"
-	$tmpx = "$d.extract"
+	if (Sts2-Ready $d @('README.md')) { return $true }
+	$tmp = $null
 	try {
-		New-Item -ItemType Directory -Force -Path $tmpx | Out-Null
+		$tmp = Sts2-Tmp (Join-Path $ToolsRoot 'src')
+		$zip = Join-Path $tmp 'src.zip'
 		Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $zip
-		Expand-Archive -LiteralPath $zip -DestinationPath $tmpx -Force
+		$out = Join-Path $tmp 'out'
+		Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
 		# GitHub 的包外层多一层目录，等价于 tar --strip-components=1
-		$inner = Get-ChildItem -LiteralPath $tmpx | Select-Object -First 1
-		Move-Item -LiteralPath $inner.FullName -Destination $d
+		$inner = Get-ChildItem -LiteralPath $out | Select-Object -First 1
+		Sts2-Publish $tmp $inner.FullName $d @('README.md')
 		return $true
 	} catch {
-		Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
-		[Console]::Error.WriteLine("env.ps1: 下载源码 $Name 失败")
+		[Console]::Error.WriteLine("env.ps1: 下载源码 $Name 失败：$_")
 		return $false
 	} finally {
-		Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-		Remove-Item -LiteralPath $tmpx -Recurse -Force -ErrorAction SilentlyContinue
+		if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 	}
 }
 
 if ($env:STS2_FETCH_SOURCES -eq '1') {
 	# RitsuLib 源码：带注释和中英文指南，查 API 用法最快。
-	[void](Sts2-FetchSrc "STS2-RitsuLib_v$($env:RITSULIB_VERSION)" "https://github.com/BAKAOLC/STS2-RitsuLib/archive/refs/tags/v$($env:RITSULIB_VERSION).zip")
-	$env:RITSULIB_SRC_DIR = Join-Path $ToolsRoot "src/STS2-RitsuLib_v$($env:RITSULIB_VERSION)"
+	if (Sts2-FetchSrc "STS2-RitsuLib_v$($env:RITSULIB_VERSION)" "https://github.com/BAKAOLC/STS2-RitsuLib/archive/refs/tags/v$($env:RITSULIB_VERSION).zip") {
+		$env:RITSULIB_SRC_DIR = Join-Path $ToolsRoot "src/STS2-RitsuLib_v$($env:RITSULIB_VERSION)"
+	}
 	# BaseLib 源码：Wiki 之外查 API 行为最直接的地方。
 	if ($env:BASELIB_VERSION) {
 		if (Sts2-FetchSrc "BaseLib-StS2_v$($env:BASELIB_VERSION)" "https://github.com/Alchyr/BaseLib-StS2/archive/refs/tags/v$($env:BASELIB_VERSION).zip") {
@@ -148,6 +197,11 @@ if ($env:STS2_FETCH_SOURCES -eq '1') {
 	}
 	# sts2-sim：社区照原版移植的单人模拟器。只读旁证：联机、动作队列、存档细节查不到，
 	# 不能单凭它改与游戏行为相关的代码，仍以实机结果为准。
-	[void](Sts2-FetchSrc "sts2-sim_v$($env:STS2_REFLIB_VERSION).0" "https://github.com/iRyougi/sts2-sim/archive/refs/tags/v$($env:STS2_REFLIB_VERSION).0.zip")
-	$env:STS2_SIM_DIR = Join-Path $ToolsRoot "src/sts2-sim_v$($env:STS2_REFLIB_VERSION).0"
+	if (Sts2-FetchSrc "sts2-sim_v$($env:STS2_REFLIB_VERSION).0" "https://github.com/iRyougi/sts2-sim/archive/refs/tags/v$($env:STS2_REFLIB_VERSION).0.zip") {
+		$env:STS2_SIM_DIR = Join-Path $ToolsRoot "src/sts2-sim_v$($env:STS2_REFLIB_VERSION).0"
+	}
+}
+
+if ($script:Sts2Failed.Count -gt 0) {
+	throw "env.ps1: 没有下载齐：$($script:Sts2Failed -join '、')（检查网络后重试）"
 }

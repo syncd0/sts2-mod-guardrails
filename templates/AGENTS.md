@@ -10,7 +10,7 @@ tools/build.sh .                          # 编译（不需要游戏）
 ```
 
 有「错误」不能交付。「警告」要么修掉，要么在代码行上写 `// guardrails:allow <规则名> <理由>`。
-发布新版本后运行 `python3 -I tools/guardrails.py snapshot` 并提交 `guardrails-ids.json`。
+发布新版本后运行 `python3 -I tools/guardrails.py snapshot` 并提交 `guardrails-ids.json`。它拒绝写入时，先看列出的丢失项是不是已经发布过，不要直接加 `--allow-removals`。
 
 ## 2. 不要做的事
 
@@ -22,7 +22,7 @@ tools/build.sh .                          # 编译（不需要游戏）
 - **（BaseLib 模组）不要改根命名空间。** 迁移旧模组、旧 ID 对不上时，用 `[CustomID("旧ID")]` 钉住（不被继承，每个类单独写）。
 - **不要用 `System.Random`。** 用 `RunState.Rng`、`Player.PlayerRng` 等游戏 RNG，否则联机各端结果不同。
 - **不要用 `player.GetRelic<T>()` 判断持有。** 用 `player.ActiveRelic<T>()`，跳过已融化的副本。
-- **不要用裸 `bool` 做防重入。** 用 `HookLatch`，并在战斗边界 `Reset`。
+- **不要用裸 `bool` 做防重入。** 用 `HookLatch`，并在战斗开始时 `Reset`；不要在同一个钩子里先 `Reset` 再 `TryEnter`，那等于没锁。
 - **不要写 `async void` 的补丁方法。** Harmony 不会等它。需要在异步方法完成后执行的 Postfix，接 `ref Task __result` 并包一层。
 - **不要吞异常。** 至少记日志；会改状态的半截操作失败时要能回滚或停用功能。
 - **不要在各处手写遗物类型名单**（`is not (A or B or C)`）。在遗物基类上加虚属性（`CanBeSold`、`CanBeTraded`……），子类覆写。

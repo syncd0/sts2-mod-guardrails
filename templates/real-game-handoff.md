@@ -32,7 +32,7 @@
 
 - 游戏版本：<x.y.z>
 - 联机时所有客户端都必须是同一版本的模组。
-- 日志位置：Windows 一般是 `%APPDATA%\SlayTheSpire2\logs\godot.log`。每条用例前用 `gamelog.py mark` 记行号，结束后 `gamelog.py since <行号>` 截取（见 sts2-mod-guardrails 的 `tools/gamelog.py`）。
+- 日志位置：Windows 一般是 `%APPDATA%\SlayTheSpire2\logs\godot.log`。每条用例开始和结束各跑一次 `gamelog.py mark` 记标记，再用 `gamelog.py since <开始标记> --until <结束标记>` 截取（见 sts2-mod-guardrails 的 `tools/gamelog.py`）。
 
 ### 测试工具
 
@@ -94,5 +94,5 @@
 - 初步判断（没把握就写不确定）：
 
 ## 日志里出现过的全部错误行
-（`gamelog.py errors --since <开测时的行号>` 的全部输出）
+（`gamelog.py errors --since <开测标记>` 的全部输出）
 ```

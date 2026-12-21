@@ -24,8 +24,14 @@ public static class Entry
 	{
 		Guardrails.Init("GuardrailsSample");
 		Step("补丁安装", () => Features.InstallAll(FeatureTable.All()));
+		// 补丁没装好也照样注册：不注册的话，旧存档里的这些遗物会读不出来。它们不会进掉落池，由 SampleRelic.IsAllowedInternal 拦下。
 		Step("内容注册", () => LegacyIdRegistration.RegisterRelics(typeof(SharedRelicPool), new[] { typeof(Lantern) }));
-		Step("ID 自检", () => LegacyIdRegistration.Verify());
+		Step("ID 自检", () =>
+		{
+			int problems = LegacyIdRegistration.Verify();
+			if (problems > 0)
+				throw new InvalidOperationException($"{problems} 个模型没有注册上或 ID 变了。不要用这个版本继续旧存档或联机。");
+		});
 	}
 
 	private static void Step(string name, Action action)
@@ -114,12 +120,16 @@ public sealed class Lantern : SampleRelic
 
 	public override async Task AfterCombatEnd(CombatRoom room)
 	{
-		Latch.Reset("战斗结束");
+		// 这里不能先 Reset：卡住的锁由 BeforeCombatStart 释放。
 		if (!Latch.TryEnter(out HookLatch.Scope scope))
 			return;
 		using (scope)
 		{
+			IRunState? run = Owner?.RunState;
 			await Task.Yield();
+			// 等待期间对局可能已经被替换（回主菜单、读档、重连），这时不能再写状态。
+			if (!RunScope.IsCurrent(run))
+				return;
 			Charges++;
 			_litThisRun++;
 		}

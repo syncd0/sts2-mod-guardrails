@@ -113,15 +113,17 @@ public sealed class Ember : EmberRelic
 
 	public override async Task AfterCombatEnd(CombatRoom room)
 	{
-		Latch.Reset("战斗结束");
+		// 这里不能先 Reset：卡住的锁由 BeforeCombatStart 释放。
 		if (!Latch.TryEnter(out HookLatch.Scope scope))
 			return;
 		using (scope)
 		{
-			await Task.Yield();
 			Player? owner = Owner;
-			if (owner != null)
-				LitCount.Set(owner, LitCount.Get(owner) + 1);
+			await Task.Yield();
+			// 等待期间对局可能已经被替换（回主菜单、读档、重连），这时不能再写状态。
+			if (owner == null || !RunScope.IsCurrent(owner.RunState))
+				return;
+			LitCount.Set(owner, LitCount.Get(owner) + 1);
 			_flaresThisRun++;
 		}
 	}

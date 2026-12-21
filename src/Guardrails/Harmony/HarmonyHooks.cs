@@ -34,7 +34,7 @@ internal sealed partial class HookSpec
 	/// 参数是 Type 而不是泛型：Harmony 补丁类通常是 static 类，static 类不能当泛型参数。
 	/// </summary>
 	public static HookSpec Harmony(Type patchType)
-		=> new(patchType, () => GuardrailsHarmony.InstallClass(patchType));
+		=> new(patchType, () => GuardrailsHarmony.InstallClass(patchType), nameof(Harmony));
 }
 
 /// <summary>Harmony / BaseLib 模组的内置功能和安装逻辑。</summary>
